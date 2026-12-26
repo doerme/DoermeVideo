@@ -1,0 +1,14 @@
+/drama/剧本资料/
+/drama/.data/
+/drama/node_modules/
+/drama/dist/
+/原素材/
+/场景图/*.png
+/场景图/身高三分之二版/
+/三视图/托托-魔法师版*.png
+/三视图/ChatGPT*.png
+/沙滩欢乐时光.png
+.env
+.env.*
+*.key
+*.log
