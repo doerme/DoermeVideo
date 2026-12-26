@@ -4,10 +4,10 @@ import { Aperture, BookOpen, Boxes, ChevronDown, ChevronRight, Clapperboard, Clo
   Film, FolderOpen, Image, Layers, List, LayoutGrid, Pencil, Plus, Search, Settings2, Trash2,
   ArrowUp, ArrowDown, X, Check, Upload, Video, CircleStop, Camera, UserRound, Box, CheckCircle2 } from 'lucide-react'
 import './style.css'
+import { categories, references } from './references.js'
 
 const statuses = ['待生成','待确认','已完成']
 const Notices = createContext('')
-const categories = ['场景','角色','道具']
 const icons = {场景:Image,角色:UserRound,道具:Box}
 const types = {scripts:'剧本',episodes:'剧集',clips:'片段',assets:'资产',versions:'版本',shots:'分镜',videos:'视频'}
 const pad = value => String(value).padStart(2,'0')
@@ -123,6 +123,9 @@ function App() {
   const [notice,setNotice]=useState('')
   const [stopped,setStopped]=useState(false)
   const [draft,setDraft]=useState(null)
+  const [extension,setExtension]=useState(false)
+  const [uploads,setUploads]=useState({})
+  const [uploading,setUploading]=useState(false)
   const timer=useRef()
   function notify(text) {
     clearTimeout(timer.current)
@@ -143,6 +146,22 @@ function App() {
     setData(next)
   }
   useEffect(()=>{load().catch(e=>notify(e.message))},[])
+  useEffect(()=>{
+    function receive(event) {
+      if (event.source!==window || event.origin!==location.origin || event.data?.source!=='jimeng-extension') return
+      const {type,episodeId,progress}=event.data
+      if (type==='ready') setExtension(true)
+      if (type==='copied') notify('已复制，请在即梦空白视频框粘贴')
+      if (type==='copyError') notify('已复制文字，扩展连接失败，请刷新后重试')
+      if (type==='progress') {
+        setUploads(previous=>({...previous,[episodeId]:progress}))
+        setUploading(!progress.done)
+      }
+    }
+    window.addEventListener('message',receive)
+    window.postMessage({source:'doerme',type:'ping'},location.origin)
+    return ()=>window.removeEventListener('message',receive)
+  },[])
   if (stopped) return <div className="empty">短剧管理系统已关闭。双击启动程序即可重新打开。</div>
   if (!data) return <div className="empty">{notice||'正在加载剧本…'}</div>
 
@@ -160,6 +179,42 @@ function App() {
   const clipIds=linked(data.clip_assets,'clip_id',clipId)
   const assets=versions.filter(v=>episodeIds.includes(v.id))
   const used=assets.filter(v=>clipIds.includes(v.id))
+  const upload=uploads[episodeId]
+  async function uploadEpisode() {
+    if (!extension) return setModal({type:'jimeng'})
+    if (uploading) return
+    setUploading(true)
+    setUploads(previous=>({...previous,[episodeId]:{message:'正在准备本集图片…'}}))
+    try {
+      const task=await request('/api/jimeng/prepare/episode/'+episodeId,{})
+      window.postMessage({source:'doerme',type:'upload',episodeId,task},location.origin)
+    } catch(error) {
+      setUploading(false)
+      setUploads(previous=>({...previous,[episodeId]:{message:error.message,done:true}}))
+    }
+  }
+  async function copyPrompt(refs) {
+    const text=refs?.text || clip.prompt
+    const bind=extension && refs?.count && !refs.issues.length
+    setNotice('')
+    try {
+      if (!bind) {
+        await navigator.clipboard.writeText(text)
+        notify(refs?.count?'已复制文字，请在即梦手动关联图片':'提示词已复制')
+        return
+      }
+      const marker=crypto.randomUUID()
+      const html=document.createElement('pre')
+      html.dataset.doerme=marker
+      html.textContent=text
+      await navigator.clipboard.write([new ClipboardItem({
+        'text/plain':new Blob([text],{type:'text/plain'}),
+        'text/html':new Blob([html.outerHTML],{type:'text/html'})
+      })])
+      const task=await request('/api/jimeng/prepare/clip/'+clip.id,{text})
+      window.postMessage({source:'doerme',type:'copy',task,marker,text},location.origin)
+    } catch(error) {notify(error.message || '请选中文字后复制')}
+  }
   const cover=assets.find(v=>v.kind==='场景'&&v.file)
   const done=clips.filter(c=>c.status==='已完成').length
   const filtered=clips.filter(c=>(filter==='全部'||c.status===filter)&&[c.title,c.prompt,c.dialogue].some(t=>t.toLowerCase().includes(query.trim().toLowerCase())))
@@ -243,6 +298,7 @@ function App() {
     </article>
   }
   function clipEditor() {
+    const refs=references(used,clip.prompt)
     const remaining=Math.round((Number(clip.seconds)-duration(shots))*100)/100
     const active=videos.find(v=>v.id===draft?.id)||videos.find(v=>v.selected)||videos[0]
     return <Modal wide title={'片段 '+pad(clip.position)+'　'+clip.title} close={()=>setClip(null)}>
@@ -254,8 +310,13 @@ function App() {
               {statuses.map(s=><option key={s}>{s}</option>)}</select>
           </div>
           <div className="prompt"><div className="row"><b>即梦提示词</b>
-            <Button icon={Copy} disabled={!clip.prompt} onClick={()=>navigator.clipboard.writeText(clip.prompt).then(()=>notify('提示词已复制')).catch(()=>notify('请选中文字后复制'))}>复制提示词</Button></div>
-            <p>{clip.prompt||'暂无提示词'}</p></div>
+            <div className="promptButtons">
+              {used.length>0&&<Button disabled={!clip.prompt} onClick={()=>copyPrompt()}>复制原文</Button>}
+              <Button icon={Copy} disabled={!clip.prompt} onClick={()=>copyPrompt(refs)}>复制提示词</Button>
+            </div></div>
+            <p>{clip.prompt?refs.text:'暂无提示词'}</p>
+            {clip.prompt&&refs.count>0&&<small className="jimengHint">{refs.issues.length?refs.issues.join(' '):extension?'在即梦视频生成 · 全能参考的空白输入框粘贴，自动关联图片。':'未连接即梦扩展，复制后需手动关联图片。'}</small>}
+          </div>
           {['dialogue','sound','reference'].map(key=><div className="line" key={key}><b>{labels[key]}</b><p>{clip[key]||'暂无'}</p></div>)}
           <div className="row"><h3>分镜 · {shots.length}</h3><Button icon={Plus} onClick={()=>edit('shots',{seconds:remaining>0?remaining:1})}>新增分镜</Button></div>
           <div className={'timing '+(remaining<0?'over':'')}>已分配 {duration(shots)} 秒 · {remaining>0?'剩余 '+remaining+' 秒':remaining<0?'超出 '+(-remaining)+' 秒':'时长匹配'}</div>
@@ -357,7 +418,13 @@ function App() {
             <Button title="删除剧集" icon={Trash2} onClick={()=>remove('episodes',episode)}/>
           </div>
           {page==='剧集资产'?<>
-            <div className="row"><h3>本集素材 · {assets.length}</h3><Button primary icon={Plus} onClick={()=>setModal({type:'picker',table:'episodes',item:episode})}>选择资产版本</Button></div>
+            <div className="row"><h3>本集素材 · {assets.length}</h3>
+              <div className="promptButtons">
+                <Button icon={Upload} disabled={uploading||busy||!assets.some(v=>v.file)} onClick={uploadEpisode}>{uploading&&!upload?.done&&upload?'上传中…':'一键上传到即梦'}</Button>
+                <Button primary icon={Plus} onClick={()=>setModal({type:'picker',table:'episodes',item:episode})}>选择资产版本</Button>
+              </div>
+            </div>
+            {upload&&<div className="jimengHint" role="status"><p>{upload.message}</p>{upload.details?.map((line,i)=><p key={i}>{line}</p>)}</div>}
             {categories.map(kind=><section key={kind}><h3>{kind}</h3><div className="assetGrid">{assets.filter(v=>v.kind===kind).map(tile)}</div></section>)}
           </>:<>
             <div className="tools">
@@ -376,7 +443,12 @@ function App() {
       </div>
     </main>
     {clip&&clipEditor()}
-    {modal&&<Modal title={modal.type==='edit'?(modal.item.id?'编辑':'新增')+types[modal.table]:modal.type==='picker'?'选择素材':modal.type==='stop'?'关闭系统':'删除'+types[modal.table]} close={close}>
+    {modal&&<Modal title={modal.type==='jimeng'?'连接即梦扩展':modal.type==='edit'?(modal.item.id?'编辑':'新增')+types[modal.table]:modal.type==='picker'?'选择素材':modal.type==='stop'?'关闭系统':'删除'+types[modal.table]} close={close}>
+      {modal.type==='jimeng'&&<>
+        <p>在 Chrome 或 Edge 打开扩展管理页，开启开发者模式，选择「加载已解压的扩展程序」，选中 DoermeVideo 的 drama/jimeng-extension 文件夹。</p>
+        <p>刷新片场和即梦页面，登录即梦个人空间后再次点击上传。</p>
+        <footer><Button onClick={close}>关闭</Button></footer>
+      </>}
       {modal.type==='edit'&&<Form {...modal} save={submit} close={close} busy={busy}/>}
       {modal.type==='picker'&&<Picker choices={modal.table==='clips'?assets:versions} ids={modal.table==='clips'?clipIds:episodeIds}
         close={close} busy={busy} open={setPreview} save={ids=>act(modal.table,modal.item.id,{action:'associate',versions:ids})}/>}

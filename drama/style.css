@@ -119,6 +119,9 @@ dialog footer{justify-content:flex-end;padding-top:22px}
 .editor .row{margin:6px 0 12px}
 .editor .prompt,.timing{background:#f7f5fc;padding:13px 16px;border-radius:10px;margin:12px 0}
 .editor p{font-size:14px;line-height:1.75}
+.promptButtons{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.jimengHint{display:block;margin:10px 0;color:#5e5280;line-height:1.65;overflow-wrap:anywhere}
+.prompt .jimengHint{border-top:1px solid var(--border);padding-top:8px}
 .line{padding:10px 0;border-bottom:1px solid var(--border)}
 .line p{margin-top:6px;color:#49435b}
 .timing{color:#5b409e;font-size:13px}

@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { extname, join } from 'node:path'
 import { unlink } from 'node:fs/promises'
 import { media, transaction } from './database.js'
+import { jimeng } from './jimeng.js'
 
 const fields = {
   scripts: ['name', 'summary', 'body'],
@@ -157,6 +158,7 @@ async function move(db, table, id, direction) {
 
 export function api(pool) {
   const router = Router()
+  router.use('/jimeng', jimeng(pool))
   router.get('/state', async (req, res) => {
     const script = Number(req.query.script || 0)
     ensure(Number.isSafeInteger(script), '剧本编号错误。')

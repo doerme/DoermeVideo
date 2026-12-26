@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "DoermeVideo · 即梦素材",
+  "version": "1.0.8",
+  "description": "上传片场剧集主体，在即梦视频输入框粘贴片段和素材引用。",
+  "permissions": ["storage"],
+  "host_permissions": ["http://127.0.0.1/*", "https://jimeng.jianying.com/*"],
+  "background": {"service_worker": "worker.js"},
+  "content_scripts": [
+    {"matches": ["http://127.0.0.1/*"], "js": ["local.js"], "run_at": "document_start"},
+    {"matches": ["https://jimeng.jianying.com/ai-tool/*"], "js": ["jimeng.js"], "run_at": "document_start"}
+  ]
+}

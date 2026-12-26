@@ -63,6 +63,14 @@ CREATE TABLE IF NOT EXISTS clip_assets (
   version_id integer NOT NULL REFERENCES versions ON DELETE CASCADE,
   PRIMARY KEY(clip_id, version_id)
 );
+CREATE TABLE IF NOT EXISTS jimeng_subjects (
+  account text NOT NULL,
+  version_id integer NOT NULL REFERENCES versions ON DELETE CASCADE,
+  digest text NOT NULL,
+  remote_name text NOT NULL,
+  state text NOT NULL CHECK (state IN ('pending','saved')),
+  PRIMARY KEY (account, version_id, digest)
+);
 CREATE TABLE IF NOT EXISTS videos (
   id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   clip_id integer NOT NULL REFERENCES clips ON DELETE CASCADE,

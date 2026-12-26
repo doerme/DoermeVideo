@@ -12,7 +12,15 @@ const url = 'http://' + host
 const app = express()
 app.disable('x-powered-by')
 app.use((req, res, next) => {
-  if (req.headers.host !== host || (req.headers.origin && req.headers.origin !== url)) return res.sendStatus(403)
+  const extension = /^chrome-extension:\/\/[a-p]{32}$/.test(req.headers.origin)
+  const bridge = req.path.startsWith('/api/jimeng/task/') && extension
+  if (req.headers.host !== host || (req.headers.origin && req.headers.origin !== url && !bridge)) return res.sendStatus(403)
+  if (bridge) {
+    res.set('Access-Control-Allow-Origin', req.headers.origin)
+    res.set('Access-Control-Allow-Headers', 'Content-Type, X-Drama, Authorization')
+    res.set('Access-Control-Allow-Methods', 'POST')
+    if (req.method === 'OPTIONS') return res.sendStatus(204)
+  }
   res.set('X-Content-Type-Options', 'nosniff')
   res.set('X-Frame-Options', 'DENY')
   next()
