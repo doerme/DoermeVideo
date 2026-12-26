@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "DoermeVideo · 即梦素材",
-  "version": "1.2.1",
+  "version": "1.4.0",
   "description": "在侧边栏选择片场片段，将提示词、素材引用、画幅和时长插入即梦草稿。",
   "permissions": ["storage", "sidePanel"],
   "action": {"default_title": "打开即梦片段面板"},

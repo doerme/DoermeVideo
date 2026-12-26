@@ -11,6 +11,51 @@ let scripts = []
 let selected
 let pending = false
 
+// 只复用片场弹窗，保留原窗口里的即梦草稿和当前标签页。
+const studioButton = byId('studio')
+let studioWindowId
+let refreshQueued = false
+
+async function openStudio() {
+  studioButton.disabled = true
+  try {
+    const popups = await chrome.windows.getAll({windowTypes:['popup'], populate:true})
+    const existing = popups.find(win=>win.tabs?.some(tab=>{
+      const url = tab.url || tab.pendingUrl
+      return url && new URL(url).origin === local
+    }))
+    if (existing) {
+      studioWindowId = existing.id
+      if (existing.state === 'minimized') await chrome.windows.update(existing.id,{state:'normal'})
+      await chrome.windows.update(existing.id,{focused:true})
+      return
+    }
+    const width = Math.min(1440,screen.availWidth)
+    const height = Math.min(960,screen.availHeight)
+    const popup = await chrome.windows.create({
+      type:'popup', url:local+'/', focused:true, width, height,
+      left:screen.availLeft+Math.floor((screen.availWidth-width)/2),
+      top:screen.availTop+Math.floor((screen.availHeight-height)/2)
+    })
+    studioWindowId = popup.id
+  } catch {
+    status('无法打开片场窗口，请重试。','error')
+  } finally {
+    studioButton.disabled = false
+  }
+}
+
+function refreshCatalog() {
+  if (pending) refreshQueued = true
+  else load()
+}
+studioButton.onclick = openStudio
+chrome.windows.onRemoved.addListener(id=>{
+  if (id !== studioWindowId) return
+  studioWindowId = undefined
+  refreshCatalog()
+})
+
 async function request(path,body={}) {
   const response = await fetch(local+'/api/jimeng/panel/'+path,{
     method:'POST', credentials:'omit', redirect:'error', signal:AbortSignal.timeout(30000),
@@ -26,6 +71,10 @@ function status(message,state='') {
 }
 function lock(value) {
   pending=value
+  if (!pending && refreshQueued) {
+    refreshQueued=false
+    queueMicrotask(load)
+  }
   refresh.disabled=value
   script.disabled=value || !scripts.length
   episode.disabled=value || !episode.options.length
@@ -45,7 +94,7 @@ function choose(clip) {
     byId('title').textContent=number(clip.position)+'　'+clip.title
     byId('settings').textContent=[clip.aspect || '沿用即梦画幅',clip.seconds+' 秒',clip.count+' 张参考图',clip.status].join('  ·  ')
     byId('preview').textContent=clip.preview
-    status(clip.issue || '插入到当前标签页的空白草稿，生成需手动确认。',clip.issue?'error':'')
+    status(clip.issue || '开启「0积分畅用」且报价为 0 时，插入完成后自动发送。',clip.issue?'error':'')
   } else status(!scripts.length?'片场暂无剧本。':!episode.value?'该剧本暂无剧集。':'本集暂无片段。')
   insert.disabled=pending || !clip || !!clip.issue
   if (script.value) chrome.storage.local.set({selection:{script:+script.value,episode:+episode.value,clip:clip?.id}})

@@ -403,22 +403,72 @@ async function setSeconds(box,seconds) {
 }
 async function applyVideoSettings(box,{aspect,seconds}) {
   const result=[]
+  let synced=true
   if (aspect) {
     try {
       await setAspect(box,aspect)
       result.push('画幅 '+aspect)
-    } catch(error) { result.push('画幅 '+aspect+' 需手动核对：'+error.message) }
+    } catch(error) {
+      synced=false
+      result.push('画幅 '+aspect+' 需手动核对：'+error.message)
+    }
   } else result.push('本集未确定画幅，沿用即梦设置')
   try {
     await setSeconds(box,seconds)
     result.push(seconds+' 秒')
-  } catch(error) { result.push('时长 '+seconds+' 秒需手动核对：'+error.message) }
-  return result.join(' · ')
+  } catch(error) {
+    synced=false
+    result.push('时长 '+seconds+' 秒需手动核对：'+error.message)
+  }
+  return {synced,settings:result.join(' · ')}
 }
+function freeGenerateButton(box) {
+  // The collapsed editor and the toolbar both render a submit button.
+  // Use only the action group that also shows the actual (not original) price.
+  const shown=el=>el.checkVisibility({checkVisibilityCSS:true,checkOpacity:true}) && !el.closest('[aria-hidden="true"],[inert]')
+  const switches=find('[role="switch"]',box).filter(shown)
+    .filter(el=>/^0积分畅用$/.test((el.getAttribute('aria-label') || caption(el)).replace(/\s/g,'')))
+  const toggle=switches[0]
+  if (switches.length!==1 || toggle.getAttribute('aria-checked')!=='true')
+    return {reason:'未确认「0积分畅用」已开启'}
+  for (let group=toggle.parentElement; group && box.contains(group); group=group.parentElement) {
+    const prices=find('[class*="actual-credits-"]',group).filter(shown)
+    if (!prices.length) continue
+    if (prices.length!==1 || !/^0(?:\.0+)?$/.test(prices[0].innerText.trim()))
+      return {reason:'当前报价未确认是 0 积分'}
+    const buttons=find('button[aria-label="生成"],button[aria-label="发送"]',group).filter(shown)
+    if (!buttons.length) continue
+    const submit=buttons[0]
+    if (buttons.length!==1 || !enable(submit) || submit.matches(':disabled') ||
+        submit.getAttribute('aria-busy')==='true' || submit.getAttribute('data-generator-submit-available')==='false')
+      return {reason:'生成按钮暂不可用'}
+    return {submit}
+  }
+  return {reason:'无法确认当前报价和生成按钮'}
+}
+
+async function sendIfFree({editor,box},row,labels,url) {
+  const draft=editor.innerText
+  // Let Jimeng reprice the draft after changes to duration and reference images.
+  await sleep(800)
+  const first=freeGenerateButton(box)
+  if (first.reason) return first.reason+'，已保留草稿。'
+  await sleep(400)
+  if (document.hidden || location.href!==url || !editor.isConnected || videoEditor(editor)?.box!==box ||
+      editor.innerText!==draft || !labels.every(label=>tag(editor,label)) ||
+      (row.aspect && readAspect(box)!==row.aspect) || readSeconds(box)!==row.seconds)
+    return '页面、草稿或参数已变化，请手动核对。'
+  const current=freeGenerateButton(box)
+  if (current.submit!==first.submit) return (current.reason || '生成按钮已变化')+'，已保留草稿。'
+  current.submit.click()
+  return '已按 0 积分报价点击生成，请在即梦查看任务状态。'
+}
+
 async function insertClip(field,{marker,text,panelTask}) {
   if (busy) return {error:'正在处理上一个片段，请稍候。'}
   busy=true
   let opened=false
+  const url=location.href
   try {
     const issue=draftIssue(field)
     if (issue) throw Error(issue)
@@ -456,9 +506,12 @@ async function insertClip(field,{marker,text,panelTask}) {
     await get(()=>labels.every(label=>tag(editor,label)) && compact(editor.innerText).endsWith(compact(task.row.prompt)),
       '完整正文和全部引用，请手动核对',3000)
     notice('正在同步画幅和时长…')
-    const settings=await applyVideoSettings(box,task.row)
-    const summary='已关联 '+labels.length+' 张图片，补传 '+uploads+' 张。\n'+settings
-    notice(summary+'\n请核对素材、报价和畅用状态后手动生成。')
+    const {synced,settings}=await applyVideoSettings(box,task.row)
+    const result=panelTask && synced
+      ? await sendIfFree(field,task.row,labels,url)
+      : '请核对素材、画幅、时长和报价后手动生成。'
+    const summary='已关联 '+labels.length+' 张图片，补传 '+uploads+' 张。\n'+settings+'\n'+result
+    notice(summary)
     return {summary}
   } catch(error) {
     notice(error.message+'\n请检查草稿，必要时换空白输入框重试。')

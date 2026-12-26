@@ -134,6 +134,10 @@ function App() {
   const [uploads,setUploads]=useState({})
   const [uploading,setUploading]=useState(false)
   const timer=useRef()
+  const currentEpisode=useRef(null)
+  useEffect(()=>{
+    currentEpisode.current?.scrollIntoView({block:'nearest',inline:'nearest'})
+  },[episodeId,data?.episodes])
   const cutDirty=useRef(false)
   function notify(text) {
     clearTimeout(timer.current)
@@ -393,7 +397,7 @@ function App() {
     <aside>
       <div className="logo"><span><Aperture size={25}/></span>片场 <small>短剧管理</small></div>
       <div className="sideTitle">当前剧本 <Button icon={Plus} title="新建剧本" onClick={()=>edit('scripts')}/></div>
-      <div className="scriptSelect"><BookOpen size={17}/><select aria-label="当前剧本" value={scriptId}
+      <div className="scriptSelect"><BookOpen size={17}/><select aria-label="当前剧本" title={script?.name} value={scriptId}
         onChange={e=>{if(navigate('片段')!==false)load(Number(e.target.value),0).catch(e=>notify(e.message))}}>
         {data.scripts.map(s=><option value={s.id} key={s.id}>{s.name}</option>)}
       </select><ChevronDown size={15}/></div>
@@ -401,14 +405,17 @@ function App() {
         {nav('剧本信息',BookOpen)}
         {nav('资产库',Boxes)}
         <div className="sideTitle">剧集列表 <Button icon={Plus} title="新增剧集" onClick={()=>edit('episodes',{number:(data.episodes.at(-1)?.number||0)+1})}/></div>
-        {data.episodes.map(e=><button key={e.id} className={episodeId===e.id&&['片段','剧集资产','成片'].includes(page)?'active':''} onClick={()=>navigate('片段',e.id)}>
-          <Film size={17}/><span>第 {pad(e.number)} 集</span><ChevronRight size={15}/>
-        </button>)}
+        <nav className="episodes" aria-label="剧集列表">
+          {data.episodes.map(e=><button key={e.id} ref={episodeId===e.id?currentEpisode:null}
+            className={episodeId===e.id&&['片段','剧集资产','成片'].includes(page)?'active':''} onClick={()=>navigate('片段',e.id)}>
+            <Film size={17}/><span>第 {pad(e.number)} 集</span><ChevronRight size={15}/>
+          </button>)}
+        </nav>
       </>}
       <div className="bottom"><Button icon={CircleStop} onClick={()=>setModal({type:'stop'})}>关闭系统</Button></div>
     </aside>
     <main>
-      <div className="bar"><div><Clapperboard size={18}/>{script?.name||'短剧管理'}<ChevronRight size={14}/>{['片段','剧集资产','成片'].includes(page)&&episode?'第 '+pad(episode.number)+' 集':page}</div>
+      <div className="bar"><div><Clapperboard size={18}/><span title={script?.name}>{script?.name||'短剧管理'}</span><ChevronRight size={14}/>{['片段','剧集资产','成片'].includes(page)&&episode?'第 '+pad(episode.number)+' 集':page}</div>
         <span className="local">本机运行</span></div>
       <div className="workspace">
         {!script?<div className="empty"><Button primary icon={Plus} onClick={()=>edit('scripts')}>新建剧本</Button></div>:
