@@ -228,14 +228,21 @@ async function start() {
 }
 function videoEditor(target) {
   const editor=target.closest('[contenteditable="true"],[contenteditable="plaintext-only"]')
-  if (!editor || !location.pathname.startsWith('/ai-tool/home')) return
-  let box=editor.parentElement
-  while (box && !button('模型',box)) box=box.parentElement
-  if (!box || !box.innerText.includes('视频生成') || !box.innerText.includes('全能参考')) return
-  return {editor,box}
+  if (!editor || !/^\/ai-tool\/(home|generate)(\/|$)/.test(location.pathname)) return
+  // Jimeng keeps a second ProseMirror editor with real dimensions for text measurement.
+  if (editor.closest('[aria-hidden="true"],[inert]') || !editor.checkVisibility({checkVisibilityCSS:true,checkOpacity:true})) return
+  // The conversation page also contains old prompts, model names and reference images.
+  // Stop at the toolbar belonging to the editor receiving this paste.
+  for (let box=editor.parentElement; box && box!==document.body; box=box.parentElement) {
+    if (!button('模型',box)) continue
+    const controls=find('[role="combobox"],button,[role="button"]',box).filter(el=>!editor.contains(el))
+    const selected=label=>controls.some(el=>caption(el)===label || el.getAttribute('aria-label')===label)
+    if (!selected('视频生成') || !selected('全能参考')) return
+    return {editor,box}
+  }
 }
 function draftIssue({editor,box}) {
-  const media=find('button,[role="button"]',box).some(el=>
+  const media=find('button,[role="button"]',box).some(el=>!editor.contains(el) &&
     [caption(el),el.getAttribute('aria-label'),el.title].some(label=>/^(?:移除|删除)\s*·|^(图片|视频|音频)\s*\d+$/.test(label)))
   if (media) return '已有参考素材，请先核对或移除后再粘贴。'
 
@@ -273,9 +280,47 @@ function tag(editor,name) {
   return find('button,[role="button"],[contenteditable="false"]',editor).some(el=>
     caption(el)===name || el.getAttribute('aria-label')===name)
 }
-async function openMenu(editor) {
+function removeTrigger(editor) {
+  // Only undo our own trailing @, never delete a mention or a user's selection.
+  if (!editor.innerText.replace(/[\u200b\ufeff\s]+$/,'').endsWith('@')) return
+  const walker=document.createTreeWalker(editor,NodeFilter.SHOW_TEXT)
+  let last
+  while (walker.nextNode()) {
+    const node=walker.currentNode
+    if (node.data.replace(/[\s\u200b\ufeff]/g,'')) last=node
+  }
+  if (!last || last.parentElement.closest('[contenteditable="false"],button')) throw Error('请手动检查末尾的 @。')
+  const index=last.data.lastIndexOf('@')
+  if (index<0 || last.data.slice(index+1).replace(/[\s\u200b\ufeff]/g,'')) throw Error('输入位置已变化，请检查草稿。')
+  editor.focus()
+  const range=document.createRange()
+  range.setStart(last,index)
+  range.setEnd(last,index+1)
+  getSelection().removeAllRanges()
+  getSelection().addRange(range)
+  if (!document.execCommand('delete')) throw Error('请手动关闭引用菜单。')
+}
+async function openMenu({editor,box},name) {
+  const ready=()=>option(name).length || find('[role="option"]').some(el=>/DV[a-f0-9]{10}/.test(caption(el))) || button('创建主体')
   insert(editor,'@')
-  await get(()=>find('[role="option"]').length || button('创建主体'),'@ 素材列表')
+  if (!await wait(ready,'@ 菜单未出现',2200).catch(()=>false)) {
+    removeTrigger(editor)
+    await sleep(200)
+    const trigger=find('[aria-label],button,[role="button"],[title]',box).find(el=>
+      !editor.contains(el) && [el.getAttribute('aria-label'),el.title,caption(el)].some(s=>/^输入[“"]?@[”"]?引用素材$/.test(s)))
+    if (trigger) {
+      editor.focus()
+      const control=trigger.querySelector('button,[role="button"]') || trigger
+      control.click()
+    } else insert(editor,'@')
+    if (!await wait(ready,'引用素材列表未打开',3000).catch(()=>false)) {
+      removeTrigger(editor)
+      return false
+    }
+  }
+  // The menu shell often appears before all the subject options have loaded.
+  await wait(()=>option(name).length,'未匹配素材',1600).catch(()=>false)
+  return true
 }
 async function choose(editor,name) {
   const choices=option(name)
@@ -287,13 +332,16 @@ async function choose(editor,name) {
   await sleep(350)
   return true
 }
-async function addReference({editor,box},item,number,checkLibrary) {
+async function addReference(field,item,number,checkLibrary) {
+  const {editor,box}=field
   if (item.error) throw Error(item.error)
   if (item.state==='saved' || checkLibrary) {
-    await openMenu(editor)
-    if (await choose(editor,item.remoteName)) return item.remoteName
-    if (!document.execCommand('delete')) throw Error('请手动关闭未匹配的引用菜单。')
-    await wait(()=>!editor.innerText.endsWith('@'),'引用菜单仍在打开，请检查草稿。',2000)
+    if (await openMenu(field,item.remoteName)) {
+      if (await choose(editor,item.remoteName)) return item.remoteName
+      removeTrigger(editor)
+      editor.blur()
+      await sleep(200)
+    }
   }
   const name='图片'+number
   const input=button('参考内容',box) || box.querySelector('[id*="reference-upload-"]')
@@ -302,25 +350,90 @@ async function addReference({editor,box},item,number,checkLibrary) {
   attach(file,box,input.parentElement)
   await get(()=>find('button,[role="button"]',box).some(el=>caption(el).includes(name) || el.getAttribute('aria-label')?.includes(name)) ||
     find('button,[role="button"]',box).filter(el=>caption(el).includes('移除 · 图片')).length>=number,'图片上传结果',60000)
-  await openMenu(editor)
-  if (!await choose(editor,name)) throw Error('未找到已上传的'+name+'，请检查参考图。')
+  if (!await openMenu(field,name) || !await choose(editor,name))
+    throw Error('未找到「'+item.label+'」的引用，请用输入框旁的 @ 选择「'+name+'」。')
   return name
 }
-async function paste(field,marker,text) {
-  if (busy) return
+const ratioControl=box=>find('button,[role="button"]',box).find(el=>/^\d+\s*[:：]\s*\d+\s*\d+[pPkK]\b/.test(caption(el)))
+const durationControl=box=>find('button,[role="button"]',box).find(el=>/^\d+(?:\.\d+)?\s*(?:s|秒)$/i.test(caption(el)))
+const readAspect=box=>ratioControl(box)?.innerText.trim().match(/^(\d+)\s*[:：]\s*(\d+)/)?.slice(1).join(':')
+const readSeconds=box=>parseFloat(durationControl(box)?.innerText)
+
+async function setAspect(box,ratio) {
+  if (readAspect(box)===ratio) return
+  const toggle=ratioControl(box)
+  if (!enable(toggle)) throw Error('未找到画幅按钮')
+  toggle.click()
+  let radio
+  try {
+    // The native radio is hidden. Its label is the visible click target.
+    radio=await get(()=>find('label').find(label=>label.querySelector('input[type="radio"]')?.value===ratio)
+      || named(ratio,'[role="radio"],button'),'画幅 '+ratio,2400)
+    if (radio.querySelector('input:disabled')) throw Error('此画幅不可用')
+    if (!enable(radio)) throw Error('当前模型不支持此画幅')
+    radio.click()
+    await get(()=>readAspect(box)===ratio,'画幅回显',2500)
+  } finally {
+    if (visible(radio) && toggle.isConnected) toggle.click()
+  }
+}
+async function setSeconds(box,seconds) {
+  if (readSeconds(box)===seconds) return
+  if (!Number.isInteger(seconds) || seconds<=0) throw Error('即梦需要整秒，请手动选择')
+  const toggle=durationControl(box)
+  if (!enable(toggle)) throw Error('未找到时长按钮')
+  toggle.click()
+  let input
+  try {
+    input=await get(()=>find('input[role="spinbutton"],input[type="number"]').find(el=>
+      el.closest('[role="tooltip"]') || /^\d+\s*[-–~]\s*\d+$/.test(el.placeholder) || el.closest('[role="dialog"]')?.innerText.includes('生成时长')),
+      '时长输入框',2500)
+    const bounds=input.placeholder?.match(/^(\d+)\s*[-–~]\s*(\d+)$/)
+    const min=Number(input.min || input.getAttribute('aria-valuemin') || bounds?.[1] || 1)
+    const max=Number(input.max || input.getAttribute('aria-valuemax') || bounds?.[2] || Infinity)
+    if (!enable(input) || seconds<min || seconds>max) throw Error('当前可选 '+min+'–'+max+' 秒')
+    input.focus()
+    fill(input,String(seconds))
+    input.dispatchEvent(new Event('change',{bubbles:true}))
+    input.blur()
+    await get(()=>readSeconds(box)===seconds,'时长回显',2500)
+  } finally {
+    if (visible(input) && toggle.isConnected) toggle.click()
+  }
+}
+async function applyVideoSettings(box,{aspect,seconds}) {
+  const result=[]
+  if (aspect) {
+    try {
+      await setAspect(box,aspect)
+      result.push('画幅 '+aspect)
+    } catch(error) { result.push('画幅 '+aspect+' 需手动核对：'+error.message) }
+  } else result.push('本集未确定画幅，沿用即梦设置')
+  try {
+    await setSeconds(box,seconds)
+    result.push(seconds+' 秒')
+  } catch(error) { result.push('时长 '+seconds+' 秒需手动核对：'+error.message) }
+  return result.join(' · ')
+}
+async function insertClip(field,{marker,text,panelTask}) {
+  if (busy) return {error:'正在处理上一个片段，请稍候。'}
   busy=true
   let opened=false
   try {
     const issue=draftIssue(field)
     if (issue) throw Error(issue)
-    const {matched}=await send('match',{marker,text})
-    if (!matched) throw Error('此复制任务已失效，请回到片场重新复制。')
+    if (!panelTask) {
+      const {matched}=await send('match',{marker,text})
+      if (!matched) throw Error('此复制任务已失效，请回到片场重新复制。')
+    }
     const {account}=await profile()
     if (draftIssue(field)) throw Error('草稿已变化，请重新检查。')
-    const task=await send('open',{account:account || crypto.randomUUID(),marker})
+    const task=await send('open',{account:account || crypto.randomUUID(),marker,panelTask})
     opened=true
     const {editor,box}=field
-    if (draftIssue(field)) throw Error('草稿已变化，请重新检查。')
+    if (!editor.isConnected || videoEditor(editor)?.box!==box || draftIssue(field))
+      throw Error('草稿或输入框已变化，请重新检查。')
+    if (panelTask && document.hidden) throw Error('请回到原来的即梦标签页再插入。')
     const images=task.items.filter(item=>item.number)
     const limit=Number(box.innerText.match(/上传最多 (\d+) 个参考素材/)?.[1] || 9)
     if (images.length>Math.min(9,limit)) throw Error('本片段超出当前参考图数量限制。')
@@ -342,14 +455,30 @@ async function paste(field,marker,text) {
     const compact=text=>text.replace(/[\s\u200b\ufeff]/g,'')
     await get(()=>labels.every(label=>tag(editor,label)) && compact(editor.innerText).endsWith(compact(task.row.prompt)),
       '完整正文和全部引用，请手动核对',3000)
-    notice('已关联 '+labels.length+' 张图片，补传 '+uploads+' 张。请核对素材、报价和畅用状态后手动生成。')
+    notice('正在同步画幅和时长…')
+    const settings=await applyVideoSettings(box,task.row)
+    const summary='已关联 '+labels.length+' 张图片，补传 '+uploads+' 张。\n'+settings
+    notice(summary+'\n请核对素材、报价和畅用状态后手动生成。')
+    return {summary}
   } catch(error) {
-    notice(error.message+'\n请检查草稿，必要时换空白输入框重新复制。')
+    notice(error.message+'\n请检查草稿，必要时换空白输入框重试。')
+    return {error:error.message}
   } finally {
     if (opened) await send('finish').catch(()=>{})
     busy=false
   }
 }
+
+chrome.runtime.onMessage.addListener((message,sender,respond)=>{
+  if (sender.url!==chrome.runtime.getURL('panel.html') || message.type!=='insertClip') return
+  const fields=find('[contenteditable="true"],[contenteditable="plaintext-only"]').map(videoEditor).filter(Boolean)
+  if (fields.length!==1 || document.hidden) {
+    respond({error:fields.length>1 ? '请关闭多余的编辑框后再插入。' : '请在即梦选择「视频生成 → 全能参考」，打开空白提示词框。'})
+    return
+  }
+  insertClip(fields[0],{panelTask:message.task}).then(respond)
+  return true
+})
 
 document.addEventListener('paste',event=>{
   const html=event.clipboardData?.getData('text/html')
@@ -360,13 +489,13 @@ document.addEventListener('paste',event=>{
     if (event.target.closest('[contenteditable="true"],textarea')) {
       event.preventDefault()
       event.stopImmediatePropagation()
-      notice('请在普通视频生成的「全能参考」空白输入框粘贴。')
+      notice('请在首页或对话底部选择「视频生成 → 全能参考」，再粘贴到提示词框。')
     }
     return
   }
   event.preventDefault()
   event.stopImmediatePropagation()
   if (busy) return notice('正在处理上一次粘贴。')
-  paste(field,marker,event.clipboardData.getData('text/plain'))
+  insertClip(field,{marker,text:event.clipboardData.getData('text/plain')})
 },true)
 document.addEventListener('DOMContentLoaded',()=>start().catch(error=>notice(error.message+'\n请登录后刷新当前页。')),{once:true})

@@ -4,7 +4,7 @@ import { createReadStream } from 'node:fs'
 import { basename, extname, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { media, transaction } from './database.js'
-import { references } from './references.js'
+import { generationAspect, references } from './references.js'
 
 const digest = value => createHash('sha256').update(value).digest('hex')
 const key = () => randomBytes(32).toString('hex')
@@ -19,19 +19,64 @@ async function fingerprint(item) {
   item.remoteName = (item.assetName.replace(/[^\p{L}\p{N}]/gu,'').slice(0,8) || '素材') + suffix
 }
 
+function revision(row, items) {
+  const assets = items.map(v=>[v.id,v.file,v.name,v.assetName,v.kind])
+  return digest(JSON.stringify([row.id,row.episode_id,row.position,row.title,row.prompt,Number(row.seconds),row.aspect,assets]))
+}
+
+async function catalog(pool) {
+  const {rows} = await pool.query(`
+    SELECT s.id AS script_id,s.name,e.id AS episode_id,e.number,e.title AS episode_title,e.generation_aspect,
+           c.id,c.position,c.title,c.seconds,c.status,c.prompt,
+           COALESCE((
+             SELECT json_agg(json_build_object('id',v.id,'file',v.file,'name',v.name,'assetName',a.name,'kind',a.kind))
+             FROM clip_assets ca JOIN versions v ON v.id=ca.version_id JOIN assets a ON a.id=v.asset_id
+             JOIN episode_assets ea ON ea.version_id=v.id AND ea.episode_id=e.id WHERE ca.clip_id=c.id
+           ),'[]') AS assets
+    FROM scripts s LEFT JOIN episodes e ON e.script_id=s.id LEFT JOIN clips c ON c.episode_id=e.id
+    ORDER BY s.id,e.number,c.position`)
+  const scripts = new Map()
+  const episodes = new Map()
+  for (const row of rows) {
+    if (!scripts.has(row.script_id)) scripts.set(row.script_id,{id:row.script_id,name:row.name,episodes:[]})
+    if (!row.episode_id) continue
+    if (!episodes.has(row.episode_id)) {
+      const episode = {id:row.episode_id,number:row.number,title:row.episode_title,generation_aspect:row.generation_aspect,clips:[]}
+      episodes.set(episode.id,episode)
+      scripts.get(row.script_id).episodes.push(episode)
+    }
+    if (row.id) episodes.get(row.episode_id).clips.push(row)
+  }
+  for (const episode of episodes.values()) {
+    const aspect = generationAspect(episode,episode.clips)
+    episode.clips = episode.clips.map(row=>{
+      const {id,position,title,seconds,status,prompt} = row
+      const {items,count,issues} = references(row.assets,prompt)
+      return {id,position,title,status,seconds:Number(seconds),aspect,count,preview:prompt.trim().slice(0,180),
+        issue:prompt.trim() ? issues[0] : '请先在片场填写提示词。', revision:revision({...row,aspect},items)}
+    })
+  }
+  return [...scripts.values()]
+}
+
 async function manifest(pool, type, id) {
   const clip = type === 'clip'
   const result = await transaction(pool, async db => {
     const query = clip
-      ? 'SELECT id,episode_id,prompt FROM clips WHERE id=$1'
+      ? 'SELECT c.id,c.episode_id,c.position,c.title,c.prompt,c.seconds,e.generation_aspect FROM clips c JOIN episodes e ON e.id=c.episode_id WHERE c.id=$1'
       : 'SELECT id,id AS episode_id,number,title FROM episodes WHERE id=$1'
     const row = (await db.query(query,[id])).rows[0]
     if (!row) throw Error('找不到对应的剧集或片段。')
+    if (clip) {
+      const prompts = row.generation_aspect ? [] : (await db.query('SELECT prompt FROM clips WHERE episode_id=$1',[row.episode_id])).rows
+      row.aspect = generationAspect(row,prompts)
+      row.seconds = Number(row.seconds)
+    }
     const filter = clip ? 'JOIN clip_assets ca ON ca.version_id=v.id AND ca.clip_id=$2' : ''
     const versions = await db.query('SELECT v.id,v.file,v.name,a.name AS "assetName",a.kind FROM episode_assets ea JOIN versions v ON ea.version_id=v.id JOIN assets a ON a.id=v.asset_id ' + filter + ' WHERE ea.episode_id=$1',clip ? [row.episode_id,id] : [id])
     return { row, ...references(versions.rows,row.prompt || '') }
   })
-  if (!result.count || (clip && (!result.row.prompt || result.issues.length))) throw Error(result.issues[0] || '没有可引用的图片或提示词。')
+  if (clip ? !result.row.prompt || result.issues.length : !result.count) throw Error(result.issues[0] || '没有可引用的图片或提示词。')
   for (const item of result.items) {
     try { await fingerprint(item) }
     catch { item.error = '图片缺失或无法读取' }
@@ -46,11 +91,16 @@ export function jimeng(pool) {
     res.set('Cache-Control','no-store')
     next()
   })
-  router.post('/prepare/:type/:id', async (req,res) => {
-    const {type,id} = req.params
+  router.post('/panel/catalog', async (req,res) => {
+    res.json({scripts:await catalog(pool)})
+  })
+  router.post(['/prepare/:type/:id','/panel/clip/:id'], async (req,res) => {
+    const {type='clip',id} = req.params
     if (!['clip','episode'].includes(type) || !/^[1-9]\d*$/.test(id)) throw Error('请求无效。')
     const {items,row,text} = await manifest(pool,type,Number(id))
-    if (type === 'clip' && text !== req.body.text) throw Error('提示词或素材已更新，请刷新片段。')
+    if (!req.params.type) {
+      if (revision(row,items) !== req.body.revision) throw Error('片段或素材已更新，请刷新面板后再插入。')
+    } else if (type === 'clip' && text !== req.body.text) throw Error('提示词或素材已更新，请刷新片段。')
     const token = key()
     const expires = Date.now() + (type === 'clip' ? 5 : 30) * 60000
     tasks.set(token,{type,items,row,expires})

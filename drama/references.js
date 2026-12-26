@@ -1,5 +1,19 @@
 export const categories = ['场景','角色','道具']
 
+export const ratios = ['9:16','16:9','1:1','3:4','4:3','21:9']
+
+export function generationAspect(episode, clips) {
+  if (episode?.generation_aspect) return episode.generation_aspect
+  const detected = new Set()
+  for (const clip of clips) {
+    for (const match of clip.prompt.matchAll(/(?<!\d)(\d+)\s*[:：]\s*(\d+)(?!\d)/g)) {
+      const ratio = match[1]+':'+match[2]
+      if (ratios.includes(ratio)) detected.add(ratio)
+    }
+  }
+  return detected.size===1 ? [...detected][0] : ''
+}
+
 export function references(versions, prompt) {
   const ordered = [...versions].sort((a,b) => categories.indexOf(a.kind) - categories.indexOf(b.kind) || a.id - b.id)
   let count = 0

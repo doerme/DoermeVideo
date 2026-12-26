@@ -1,0 +1,57 @@
+:root {
+  color-scheme: dark;
+  font: 14px/1.55 "Microsoft YaHei UI", system-ui, sans-serif;
+  background: #15161a;
+  color: #f2f3f6;
+  --muted: #acaebc;
+  --accent: #83e2c3;
+  --line: #34363f;
+}
+* { box-sizing: border-box }
+body {
+  margin: 0 auto;
+  max-width: 620px;
+  height: 100dvh;
+  min-height: 510px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+button, select { font: inherit; color: inherit; border: 1px solid var(--line); border-radius: 9px; background: #212229; cursor: pointer }
+button:disabled, select:disabled { opacity: .55; cursor: default }
+button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
+button:enabled:hover, select:enabled:hover { background: #2a2c34 }
+header, .heading, #insert, #refresh { display: flex; align-items: center; justify-content: space-between }
+h1 { font-size: 18px; margin: 0 }
+svg { width: 18px; height: 18px; stroke: currentColor; stroke-width: 1.8; fill: none; stroke-linecap: round; stroke-linejoin: round }
+#refresh { padding: 7px }
+label, .heading, #status, #preview { font-size: 12px; color: var(--muted) }
+label { display: grid; grid-template-columns: 34px 1fr; align-items: center }
+select { width: 100%; min-width: 0; padding: 9px; color: #fff; font-size: 14px; text-overflow: ellipsis }
+.heading { margin-top: 4px }
+#clips { flex: 1; overflow-y: auto; min-height: 95px; scrollbar-width: thin }
+#clips button {
+  width: 100%;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 10px;
+  text-align: left;
+  background: transparent;
+  border-color: transparent;
+}
+#clips button[aria-pressed=true] { background: #1e3532; border-color: #417a6b; color: var(--accent) }
+#clips span, #title { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+#clips small { color: var(--muted); font-variant-numeric: tabular-nums }
+#clips b { font-variant-numeric: tabular-nums; font-size: 13px }
+footer { border-top: 1px solid var(--line); padding-top: 13px }
+#settings { margin-top: 4px; font-size: 13px; color: var(--accent) }
+#preview { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; margin: 8px 0 0; overflow-wrap: anywhere }
+#status { margin: 10px 0; white-space: pre-line; overflow-wrap: anywhere }
+#status[data-state=error] { color: #ffb59f }
+#status[data-state=done] { color: var(--accent) }
+#insert { width: 100%; justify-content: center; gap: 6px; background: var(--accent); color: #102923; font-weight: 700; padding: 11px }
+#insert:enabled:hover { background: #a2eed4 }
+#insert:focus-visible { outline-color: #14362d; outline-offset: -4px }

@@ -1,0 +1,46 @@
+.cuts{--stroke:1px solid var(--border);line-height:1.5}
+.cutHead,.cutFoot,.cutEntry,.cutLine,.cueTimes,.cutStyles label,.cuts a{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.cutHead{margin-bottom:16px}
+.cutHead>:first-child{margin-right:auto}
+.cutFoot{justify-content:flex-end;margin:14px 0 8px}
+.cutBox,.cutEntry{background:white;border:var(--stroke);padding:20px;border-radius:14px;margin:14px 0}
+.cutBox small,.cutEntry p,.cutBox p,.cutBox details{color:var(--muted);font-size:13px}
+.cutBox summary{cursor:pointer;margin:14px 0}
+.cutLine,.cutEntry{display:grid;grid-template-columns:42px minmax(0,1fr) auto minmax(120px,35%);padding:10px 4px;border-bottom:var(--stroke)}
+.cutList{max-height:46vh;overflow:auto;margin:16px 0}
+.cutLine>span{color:var(--purple);text-align:center;font-weight:bold}
+.cutLine b,.cutEntry b{overflow-wrap:anywhere}
+.cutLine select{text-overflow:ellipsis}
+.cutLine select:disabled{opacity:.55}
+.cutEntry{grid-template-columns:125px minmax(0,1fr) auto auto;padding:16px;gap:16px}
+.cutEntry video{width:100%;height:72px;object-fit:cover;border-radius:8px;background:#181624}
+.cutWait{display:flex;flex-direction:column;align-items:center;padding:55px 0;gap:18px;color:var(--purple)}
+.cutWait progress{width:min(310px,90%);accent-color:var(--purple)}
+.cutBox .cutNote,.cuts .cutNote{color:#794a1d;background:#fff3df;padding:10px 14px;border-radius:10px;margin:10px 0;overflow-wrap:anywhere}
+.cutNote button{margin:6px 6px 0 0}
+.cuts a{text-decoration:none;color:var(--purple);gap:5px;font-weight:600}
+.cutLayout{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(370px,1fr);gap:22px}
+.cutLayout section{margin:0;min-width:0}
+.cutScreen,.finalFilm{background:#161420;border-radius:10px;display:grid;place-items:center;overflow:hidden;margin-bottom:14px;width:100%;max-height:54vh}
+.cutFrame{position:relative;overflow:hidden}
+.cutFrame video{display:block;width:100%;height:100%}
+.cutPlayback{display:flex;align-items:center;gap:10px;margin:0 0 12px}
+.cutPlayback input{flex:1;padding:0;accent-color:var(--purple)}
+.cutPlayback small{font-variant-numeric:tabular-nums}
+.cutText{position:absolute;pointer-events:none;left:5.5%;right:5.5%;white-space:pre-wrap;overflow-wrap:anywhere;text-wrap:balance;line-height:1.24;text-align:center;paint-order:stroke fill;font-family:"Microsoft YaHei",sans-serif}
+.cutStyles{display:grid;grid-template-columns:1fr auto;align-items:center;gap:9px;background:#f8f7fc;padding:14px;border-radius:10px;margin:10px 0}
+.cutStyles label{font-size:13px;justify-content:space-between}
+.cutStyles input{padding:0;accent-color:var(--purple);cursor:pointer}
+.cutStyles input[type=range]{flex:1}
+.cutStyles label:has(input[type=range]){grid-column:1/-1}
+.cutStyles span{width:34px;text-align:right}
+.cutScroll{max-height:53vh;overflow:auto;scrollbar-gutter:stable}
+.cue{border:var(--stroke);border-radius:10px;padding:10px;margin-bottom:9px;cursor:pointer}
+.cue.on{border-color:var(--purple);background:#f7f4ff}
+.cueTimes{gap:7px;font-size:12px;justify-content:space-between;color:var(--muted)}
+.cueTimes input{width:76px;padding:5px;margin-left:4px;font-variant-numeric:tabular-nums}
+.cue button{border:0;color:var(--purple);background:transparent;padding:5px}
+.cue textarea{display:block;width:100%;padding:7px;margin-top:6px;resize:vertical;line-height:1.55}
+.cue p{color:var(--purple);margin-top:4px}
+@media(max-width:1100px){.cutLayout{grid-template-columns:minmax(0,1fr)}.cutScroll{max-height:46vh}}
+@media(max-width:640px){.cutBox{padding:12px}.cutLine{grid-template-columns:30px 1fr auto}.cutLine select{grid-column:2/-1}.cutEntry{grid-template-columns:1fr auto}.cutEntry video{display:none}.cutEntry div{grid-column:1/-1}.tabs{gap:12px}.tabs button{font-size:13px;gap:4px}.tabs button svg{width:15px}}

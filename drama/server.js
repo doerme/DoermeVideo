@@ -5,6 +5,7 @@ import { createServer } from 'node:http'
 import { startDatabase, media } from './database.js'
 import { seed } from './seed.js'
 import { api } from './api.js'
+import { mountCuts } from './cuts.js'
 
 const port = Number(process.env.DRAMA_PORT || 4317)
 const host = '127.0.0.1:' + port
@@ -13,7 +14,7 @@ const app = express()
 app.disable('x-powered-by')
 app.use((req, res, next) => {
   const extension = /^chrome-extension:\/\/[a-p]{32}$/.test(req.headers.origin)
-  const bridge = req.path.startsWith('/api/jimeng/task/') && extension
+  const bridge = extension && /^\/api\/jimeng\/(task|panel)\//.test(req.path)
   if (req.headers.host !== host || (req.headers.origin && req.headers.origin !== url && !bridge)) return res.sendStatus(403)
   if (bridge) {
     res.set('Access-Control-Allow-Origin', req.headers.origin)
@@ -50,8 +51,10 @@ try {
   })
   database = await startDatabase()
   await seed(database.pool)
+  await mountCuts(app, database.pool)
   app.use('/api', api(database.pool))
   app.post('/api/stop', (req,res) => {
+    if (app.locals.cutJobs) return res.status(409).json({error:'请等待成片处理完成，再关闭系统。'})
     res.json({ok:true})
     stop().catch(console.error)
   })

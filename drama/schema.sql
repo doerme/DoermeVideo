@@ -15,6 +15,8 @@ CREATE TABLE IF NOT EXISTS episodes (
   summary text NOT NULL DEFAULT '',
   UNIQUE(script_id, number)
 );
+ALTER TABLE episodes ADD COLUMN IF NOT EXISTS generation_aspect text NOT NULL DEFAULT ''
+  CHECK (generation_aspect IN ('','9:16','16:9','1:1','3:4','4:3','21:9'));
 CREATE TABLE IF NOT EXISTS clips (
   id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   episode_id integer NOT NULL REFERENCES episodes ON DELETE CASCADE,
@@ -79,3 +81,25 @@ CREATE TABLE IF NOT EXISTS videos (
   selected boolean NOT NULL DEFAULT false
 );
 CREATE UNIQUE INDEX IF NOT EXISTS selected_video ON videos(clip_id) WHERE selected;
+
+CREATE TABLE IF NOT EXISTS episode_cuts (
+  id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  episode_id integer NOT NULL REFERENCES episodes ON DELETE CASCADE,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  revision integer NOT NULL DEFAULT 1,
+  phase text NOT NULL DEFAULT '',
+  message text NOT NULL DEFAULT '',
+  aspect text NOT NULL,
+  parts jsonb NOT NULL,
+  base text,
+  width integer,
+  height integer,
+  ms integer,
+  cues jsonb NOT NULL DEFAULT '[]',
+  style jsonb NOT NULL,
+  proof text NOT NULL DEFAULT '',
+  suggestions jsonb,
+  movie text,
+  sub text
+);
+CREATE INDEX IF NOT EXISTS episode_cuts_by_episode ON episode_cuts(episode_id,id);

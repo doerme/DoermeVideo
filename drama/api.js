@@ -8,7 +8,7 @@ import { jimeng } from './jimeng.js'
 
 const fields = {
   scripts: ['name', 'summary', 'body'],
-  episodes: ['number', 'title', 'summary'],
+  episodes: ['number', 'title', 'summary', 'generation_aspect'],
   clips: ['title', 'seconds', 'prompt', 'dialogue', 'sound', 'reference', 'status'],
   shots: ['seconds', 'description', 'framing', 'movement'],
   assets: ['kind', 'name', 'description'],
@@ -52,7 +52,7 @@ async function state(db, script) {
 }
 
 async function save(db, table, id, body, file, discarded) {
-  const columns = [...fields[table]]
+  const columns = fields[table].filter(key=>key!=='generation_aspect' || Object.hasOwn(body,key))
   if (!id && parents[table]) columns.push(parents[table])
   if (table === 'versions' && file) {
     columns.push('file')
@@ -123,6 +123,12 @@ async function remove(db, table, id, discarded) {
     const key = table === 'assets' ? 'asset_id' : 'id'
     const references = await db.query('SELECT 1 FROM episode_assets ea JOIN versions v ON v.id=ea.version_id WHERE v.' + key + '=$1', [id])
     ensure(!references.rowCount, '该素材仍被剧集引用，请先解除关联。')
+  }
+  if (table === 'scripts' || table === 'episodes') {
+    const scope = table === 'episodes' ? 'episode_id=$1' : 'episode_id IN (SELECT id FROM episodes WHERE script_id=$1)'
+    const cuts = (await db.query('SELECT phase,base,movie,sub FROM episode_cuts WHERE '+scope,[id])).rows
+    ensure(!cuts.some(c=>c.phase), '请等成片任务结束后再删除。')
+    for (const file of new Set(cuts.flatMap(c=>[c.base,c.movie,c.sub]))) if (file) discarded.push(file)
   }
   const files = {
     videos:'SELECT file FROM videos WHERE id=$1',

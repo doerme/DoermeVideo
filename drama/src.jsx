@@ -4,7 +4,8 @@ import { Aperture, BookOpen, Boxes, ChevronDown, ChevronRight, Clapperboard, Clo
   Film, FolderOpen, Image, Layers, List, LayoutGrid, Pencil, Plus, Search, Settings2, Trash2,
   ArrowUp, ArrowDown, X, Check, Upload, Video, CircleStop, Camera, UserRound, Box, CheckCircle2 } from 'lucide-react'
 import './style.css'
-import { categories, references } from './references.js'
+import EpisodeCuts from './EpisodeCuts.jsx'
+import { categories, references, generationAspect, ratios } from './references.js'
 
 const statuses = ['待生成','待确认','已完成']
 const Notices = createContext('')
@@ -19,7 +20,7 @@ const labels = {name:'名称',number:'集号',title:'标题',summary:'简介',bo
   prompt:'即梦提示词',dialogue:'对白',sound:'音效',reference:'参考与衔接',status:'制作状态',kind:'类型',
   description:'描述',version:'版本名称',framing:'景别',movement:'运镜'}
 const fields = {
-  scripts:['name','summary','body'],episodes:['number','title','summary'],
+  scripts:['name','summary','body'],episodes:['number','title','generation_aspect','summary'],
   clips:['title','seconds','status','prompt','dialogue','sound','reference'],
   assets:['kind','name','description'],versions:['name'],
   shots:['seconds','framing','movement','description']
@@ -66,6 +67,12 @@ function Form({table, item, save, close, busy}) {
   }}>
     <div className="form">
       {keys.map(key=>{
+        if (key==='generation_aspect') return <label key={key} className="full">生成画幅
+          <select name={key} defaultValue={item.generation_aspect || ''}>
+            <option value="">自动识别本集提示词{item.detected?'（'+item.detected+'）':'（无法确定时保留即梦设置）'}</option>
+            {ratios.map(r=><option key={r} value={r}>{r}</option>)}
+          </select>
+        </label>
         const options=key==='status'?statuses:key==='kind'?categories:null
         const long=['summary','description','prompt','dialogue','reference','sound','body'].includes(key)
         const label=key==='summary'&&table==='episodes'?'剧情梗概':key==='name'&&table==='versions'?'版本名称':
@@ -127,6 +134,7 @@ function App() {
   const [uploads,setUploads]=useState({})
   const [uploading,setUploading]=useState(false)
   const timer=useRef()
+  const cutDirty=useRef(false)
   function notify(text) {
     clearTimeout(timer.current)
     setNotice(text)
@@ -168,6 +176,7 @@ function App() {
   const script=data.scripts.find(s=>s.id===scriptId)
   const episode=data.episodes.find(e=>e.id===episodeId)
   const clips=data.clips.filter(c=>c.episode_id===episodeId)
+  const aspect=generationAspect(episode,clips)
   const clip=clips.find(c=>c.id===clipId)
   const shots=data.shots.filter(s=>s.clip_id===clipId)
   const videos=data.videos.filter(v=>v.clip_id===clipId)
@@ -195,7 +204,7 @@ function App() {
   }
   async function copyPrompt(refs) {
     const text=refs?.text || clip.prompt
-    const bind=extension && refs?.count && !refs.issues.length
+    const bind=extension && refs && !refs.issues.length
     setNotice('')
     try {
       if (!bind) {
@@ -220,6 +229,7 @@ function App() {
   const filtered=clips.filter(c=>(filter==='全部'||c.status===filter)&&[c.title,c.prompt,c.dialogue].some(t=>t.toLowerCase().includes(query.trim().toLowerCase())))
   const close=()=>setModal(null)
   function navigate(view, id=episodeId) {
+    if (page==='成片'&&view!=='成片'&&cutDirty.current&&!confirm('放弃未保存的字幕修改？')) return false
     setPage(view)
     setEpisode(id)
     localStorage.episode=id
@@ -236,7 +246,8 @@ function App() {
     const has=affected.map(c=>c.id)
     const videoCount=data.videos.filter(v=>has.includes(v.clip_id)).length
     const shotCount=data.shots.filter(s=>has.includes(s.clip_id)).length
-    const details=table==='scripts'?'将同时删除 '+data.episodes.length+' 集、'+data.assets.length+' 项资产及其所有版本。':
+    const details=table==='scripts'?'将同时删除 '+data.episodes.length+' 集、'+data.assets.length+' 项资产及其所有版本，以及全部成片和字幕草稿。':
+      table==='episodes'?'将同时删除本集所有合并视频、成片和字幕草稿。':
       table==='assets'?'将同时删除 '+versions.filter(v=>v.asset_id===item.id).length+' 个版本及其参考图。':
       table==='versions'?'此版本的参考图也会删除。':table==='videos'?'该视频文件会从素材目录删除。':''
     setModal({type:'delete',table,item,details:details+(affected.length?'涉及 '+affected.length+' 个片段、'+shotCount+' 个分镜、'+videoCount+' 个视频文件。':'')})
@@ -315,7 +326,8 @@ function App() {
               <Button icon={Copy} disabled={!clip.prompt} onClick={()=>copyPrompt(refs)}>复制提示词</Button>
             </div></div>
             <p>{clip.prompt?refs.text:'暂无提示词'}</p>
-            {clip.prompt&&refs.count>0&&<small className="jimengHint">{refs.issues.length?refs.issues.join(' '):extension?'在即梦视频生成 · 全能参考的空白输入框粘贴，自动关联图片。':'未连接即梦扩展，复制后需手动关联图片。'}</small>}
+            {clip.prompt&&<small className="jimengHint">{refs.issues.length?refs.issues.join(' '):extension?
+              '粘贴到即梦视频生成 · 全能参考空白框，自动关联素材。画幅 '+(aspect||'沿用即梦')+' · '+Number(clip.seconds)+' 秒。':'未连接即梦扩展，复制后请手动设置素材、画幅和时长。'}</small>}
           </div>
           {['dialogue','sound','reference'].map(key=><div className="line" key={key}><b>{labels[key]}</b><p>{clip[key]||'暂无'}</p></div>)}
           <div className="row"><h3>分镜 · {shots.length}</h3><Button icon={Plus} onClick={()=>edit('shots',{seconds:remaining>0?remaining:1})}>新增分镜</Button></div>
@@ -382,21 +394,21 @@ function App() {
       <div className="logo"><span><Aperture size={25}/></span>片场 <small>短剧管理</small></div>
       <div className="sideTitle">当前剧本 <Button icon={Plus} title="新建剧本" onClick={()=>edit('scripts')}/></div>
       <div className="scriptSelect"><BookOpen size={17}/><select aria-label="当前剧本" value={scriptId}
-        onChange={e=>{navigate('片段');load(Number(e.target.value),0).catch(e=>notify(e.message))}}>
+        onChange={e=>{if(navigate('片段')!==false)load(Number(e.target.value),0).catch(e=>notify(e.message))}}>
         {data.scripts.map(s=><option value={s.id} key={s.id}>{s.name}</option>)}
       </select><ChevronDown size={15}/></div>
       {script&&<>
         {nav('剧本信息',BookOpen)}
         {nav('资产库',Boxes)}
         <div className="sideTitle">剧集列表 <Button icon={Plus} title="新增剧集" onClick={()=>edit('episodes',{number:(data.episodes.at(-1)?.number||0)+1})}/></div>
-        {data.episodes.map(e=><button key={e.id} className={episodeId===e.id&&['片段','剧集资产'].includes(page)?'active':''} onClick={()=>navigate('片段',e.id)}>
+        {data.episodes.map(e=><button key={e.id} className={episodeId===e.id&&['片段','剧集资产','成片'].includes(page)?'active':''} onClick={()=>navigate('片段',e.id)}>
           <Film size={17}/><span>第 {pad(e.number)} 集</span><ChevronRight size={15}/>
         </button>)}
       </>}
       <div className="bottom"><Button icon={CircleStop} onClick={()=>setModal({type:'stop'})}>关闭系统</Button></div>
     </aside>
     <main>
-      <div className="bar"><div><Clapperboard size={18}/>{script?.name||'短剧管理'}<ChevronRight size={14}/>{['片段','剧集资产'].includes(page)&&episode?'第 '+pad(episode.number)+' 集':page}</div>
+      <div className="bar"><div><Clapperboard size={18}/>{script?.name||'短剧管理'}<ChevronRight size={14}/>{['片段','剧集资产','成片'].includes(page)&&episode?'第 '+pad(episode.number)+' 集':page}</div>
         <span className="local">本机运行</span></div>
       <div className="workspace">
         {!script?<div className="empty"><Button primary icon={Plus} onClick={()=>edit('scripts')}>新建剧本</Button></div>:
@@ -406,18 +418,18 @@ function App() {
         </>:page==='资产库'?library():!episode?<div className="empty"><Button primary icon={Plus} onClick={()=>edit('episodes',{number:1})}>新增剧集</Button></div>:<>
           <div className="hero" style={cover?{backgroundImage:'linear-gradient(90deg,#211d31 0%,#272237 28%,rgba(34,30,47,.91) 39%,transparent 74%),url('+fileUrl(cover)+')'}:{}}>
             <div className="heroText">
-              <div className="episodeTag">第 {pad(episode.number)} 集</div>
+              <div className="episodeTag">第 {pad(episode.number)} 集　生成画幅 {aspect||'沿用即梦'}{!episode.generation_aspect&&aspect?'（自动）':''}</div>
               <h1>{episode.title}</h1>
               <div className="stats"><Layers size={16}/>{clips.length} 个片段 <Clock3 size={16}/>{clock(duration(clips))} <CheckCircle2 size={16}/>已完成 {done} / {clips.length}</div>
               <div className="progress"><i style={{width:(clips.length?done/clips.length*100:0)+'%'}}/></div>
             </div>
-            <Button icon={Pencil} onClick={()=>edit('episodes',episode)}>编辑剧集</Button>
+            <Button icon={Pencil} onClick={()=>edit('episodes',{...episode,detected:generationAspect(null,clips)})}>编辑剧集</Button>
           </div>
           <div className="tabs">
-            {nav('片段列表',Clapperboard,'片段')}{nav('剧集资产',FolderOpen)}
+            {nav('片段列表',Clapperboard,'片段')}{nav('剧集资产',FolderOpen)}{nav('成片',Film)}
             <Button title="删除剧集" icon={Trash2} onClick={()=>remove('episodes',episode)}/>
           </div>
-          {page==='剧集资产'?<>
+          {page==='成片'?<EpisodeCuts key={episode.id} episode={episode} clips={clips} videos={data.videos} request={request} notify={notify} dirty={cutDirty}/>:page==='剧集资产'?<>
             <div className="row"><h3>本集素材 · {assets.length}</h3>
               <div className="promptButtons">
                 <Button icon={Upload} disabled={uploading||busy||!assets.some(v=>v.file)} onClick={uploadEpisode}>{uploading&&!upload?.done&&upload?'上传中…':'一键上传到即梦'}</Button>

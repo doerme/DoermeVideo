@@ -1,6 +1,7 @@
 const local = 'http://127.0.0.1:4317'
 const jimeng = 'https://jimeng.jianying.com'
 const session = chrome.storage.session
+chrome.sidePanel?.setPanelBehavior({openPanelOnActionClick:true})
 const hash = async text => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',
   new TextEncoder().encode(text.replaceAll('\r\n','\n')))), n=>n.toString(16).padStart(2,'0')).join('')
 
@@ -73,7 +74,8 @@ async function pageMessage(message,tab) {
     return {matched:copy.hash === await hash(message.text)}
   }
   if (type === 'open') {
-    const current = message.marker ? data.copy : upload
+    const current = message.panelTask || (message.marker ? data.copy : upload)
+    if (message.panelTask && (upload || !/^[a-f0-9]{64}$/.test(current.token))) throw Error('请在即梦视频页插入片段。')
     if (!current || current.expires < Date.now() || current.marker !== message.marker) throw Error('任务已失效，请重新操作。')
     if (job && job.expires > Date.now()) throw Error('当前页面正在处理素材。')
     const active = {...current,account:await hash(message.account)}
