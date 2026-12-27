@@ -7,6 +7,7 @@ import './style.css'
 import EpisodeCuts from './EpisodeCuts.jsx'
 import { categories, references, generationAspect, ratios } from './references.js'
 
+const nas = import.meta.env.MODE==='nas'
 const statuses = ['待生成','待确认','已完成']
 const Notices = createContext('')
 const icons = {场景:Image,角色:UserRound,道具:Box}
@@ -25,6 +26,25 @@ const fields = {
   assets:['kind','name','description'],versions:['name'],
   shots:['seconds','framing','movement','description']
 }
+async function writePrompt(text,html) {
+  if (!nas) {
+    if (!html) return navigator.clipboard.writeText(text)
+    return navigator.clipboard.write([new ClipboardItem({
+      'text/plain':new Blob([text],{type:'text/plain'}),
+      'text/html':new Blob([html],{type:'text/html'})
+    })])
+  }
+  // 局域网 HTTP 页面无法使用异步剪贴板 API。
+  const copy=e=>{
+    e.preventDefault()
+    e.clipboardData.setData('text/plain',text)
+    if (html) e.clipboardData.setData('text/html',html)
+  }
+  document.addEventListener('copy',copy,{once:true})
+  try {
+    if (!document.execCommand('copy')) throw Error('请选中文字后复制')
+  } finally {document.removeEventListener('copy',copy)}
+}
 async function request(url, body) {
   const options = body ? {method:'POST', headers:{'X-Drama':'local'}, body} : {}
   if (body && !(body instanceof FormData)) {
@@ -32,15 +52,62 @@ async function request(url, body) {
     options.body=JSON.stringify(body)
   }
   const response = await fetch(url,options)
+  if (nas&&response.status===401) location.reload()
   const result = await response.json()
   if (!response.ok) throw new Error(result.error || '操作失败')
   return result
 }
+function uploadVideo(clipId,file,onProgress) {
+  return new Promise((resolve,reject)=>{
+    const form=new FormData()
+    form.set('file',file)
+    form.set('clip_id',clipId)
+    const xhr=new XMLHttpRequest()
+    xhr.open('POST','/api/videos/0')
+    xhr.setRequestHeader('X-Drama','local')
+    xhr.responseType='json'
+    xhr.upload.onprogress=event=>{
+      if (event.lengthComputable && event.total) onProgress(event.loaded/event.total)
+    }
+    xhr.upload.onload=()=>onProgress(1)
+    xhr.onload=()=>{
+      if (nas&&xhr.status===401) location.reload()
+      if (xhr.status===413) return reject(new Error('视频超过服务器大小限制。'))
+      if (xhr.status<200 || xhr.status>=300 || !xhr.response || xhr.response.error) {
+        return reject(new Error(xhr.response?.error || '视频上传失败，请重试。'))
+      }
+      resolve()
+    }
+    xhr.onerror=()=>reject(new Error('连接中断，请检查网络后重试。'))
+    xhr.onabort=()=>reject(new Error('视频上传已中断。'))
+    xhr.send(form)
+  })
+}
+function VideoProgress({file,fraction,saved}) {
+  const percent=Math.floor(fraction*100)
+  const unit=file.size<1024**2?1024:1024**2
+  const size=(file.size/unit).toFixed(1)
+  const sent=(file.size*fraction/unit).toFixed(1)
+  return <div className="videoProgress">
+    <div><span title={file.name}>{file.name}</span><b>{percent}%</b></div>
+    <progress aria-label="视频上传进度" max="100" value={percent}/>
+    <div><span role="status">{saved?'正在刷新版本列表…':fraction===1?'正在保存视频…':'正在上传…'}</span>
+      <span>{sent} / {size} {unit===1024?'KB':'MB'}</span></div>
+  </div>
+}
 function Button({icon:Icon, children, primary, ...props}) {
   return <button type="button" className={primary?'primary':''} {...props}>{Icon && <Icon size={16}/>}{children}</button>
 }
-function Status({value}) {
-  return <span className={'status s'+statuses.indexOf(value)}>{value}</span>
+function Status({value,videos}) {
+  const status=<span className={'status s'+statuses.indexOf(value)}>{value}</span>
+  if (!nas || !videos.length) return status
+  const selected=videos.some(v=>v.selected)
+  return <span className="clipStatus">
+    <span className={'status '+(selected?'selectedVideo':'uploadedVideo')} title={`已上传 ${videos.length} 个视频版本`}>
+      <Video size={13}/>{selected?'已选定':'已上传'}{videos.length>1&&' × '+videos.length}
+    </span>
+    {value!=='待生成'&&status}
+  </span>
 }
 function Modal({title, close, children, wide=false}) {
   const dialog=useRef()
@@ -127,6 +194,7 @@ function App() {
   const [modal,setModal]=useState(null)
   const [preview,setPreview]=useState(null)
   const [busy,setBusy]=useState(false)
+  const [videoUpload,setVideoUpload]=useState(null)
   const [notice,setNotice]=useState('')
   const [stopped,setStopped]=useState(false)
   const [draft,setDraft]=useState(null)
@@ -183,7 +251,12 @@ function App() {
   const aspect=generationAspect(episode,clips)
   const clip=clips.find(c=>c.id===clipId)
   const shots=data.shots.filter(s=>s.clip_id===clipId)
-  const videos=data.videos.filter(v=>v.clip_id===clipId)
+  const videosByClip=new Map()
+  for (const video of data.videos) {
+    if (!videosByClip.has(video.clip_id)) videosByClip.set(video.clip_id,[])
+    videosByClip.get(video.clip_id).push(video)
+  }
+  const videos=videosByClip.get(clipId)||[]
   const versions=data.versions.map(v=>{
     const asset=data.assets.find(a=>a.id===v.asset_id)
     return {...v,assetName:asset.name,kind:asset.kind}
@@ -212,25 +285,31 @@ function App() {
     setNotice('')
     try {
       if (!bind) {
-        await navigator.clipboard.writeText(text)
+        await writePrompt(text)
         notify(refs?.count?'已复制文字，请在即梦手动关联图片':'提示词已复制')
         return
       }
-      const marker=crypto.randomUUID()
+      const marker=nas?Array.from(crypto.getRandomValues(new Uint8Array(18)),b=>b.toString(16).padStart(2,'0')).join(''):crypto.randomUUID()
       const html=document.createElement('pre')
       html.dataset.doerme=marker
       html.textContent=text
-      await navigator.clipboard.write([new ClipboardItem({
-        'text/plain':new Blob([text],{type:'text/plain'}),
-        'text/html':new Blob([html.outerHTML],{type:'text/html'})
-      })])
+      await writePrompt(text,html.outerHTML)
       const task=await request('/api/jimeng/prepare/clip/'+clip.id,{text})
       window.postMessage({source:'doerme',type:'copy',task,marker,text},location.origin)
     } catch(error) {notify(error.message || '请选中文字后复制')}
   }
   const cover=assets.find(v=>v.kind==='场景'&&v.file)
   const done=clips.filter(c=>c.status==='已完成').length
-  const filtered=clips.filter(c=>(filter==='全部'||c.status===filter)&&[c.title,c.prompt,c.dialogue].some(t=>t.toLowerCase().includes(query.trim().toLowerCase())))
+  const uploaded=clips.filter(c=>videosByClip.has(c.id)).length
+  function matchesStatus(c) {
+    const versions=videosByClip.get(c.id)
+    if (nas&&filter==='已上传') return !!versions
+    if (nas&&filter==='未上传') return !versions
+    if (nas&&filter==='已选定') return versions?.some(v=>v.selected)
+    if (nas&&filter==='待生成') return !versions&&c.status==='待生成'
+    return filter==='全部'||c.status===filter
+  }
+  const filtered=clips.filter(c=>matchesStatus(c)&&[c.title,c.prompt,c.dialogue].some(t=>t.toLowerCase().includes(query.trim().toLowerCase())))
   const close=()=>setModal(null)
   function navigate(view, id=episodeId) {
     if (page==='成片'&&view!=='成片'&&cutDirty.current&&!confirm('放弃未保存的字幕修改？')) return false
@@ -255,6 +334,25 @@ function App() {
       table==='assets'?'将同时删除 '+versions.filter(v=>v.asset_id===item.id).length+' 个版本及其参考图。':
       table==='versions'?'此版本的参考图也会删除。':table==='videos'?'该视频文件会从素材目录删除。':''
     setModal({type:'delete',table,item,details:details+(affected.length?'涉及 '+affected.length+' 个片段、'+shotCount+' 个分镜、'+videoCount+' 个视频文件。':'')})
+  }
+  async function addVideo(file) {
+    if (busy) return
+    if (file.size>1024**3) return notify('文件不能超过 1 GB。')
+    setBusy(true)
+    setVideoUpload({file,fraction:0})
+    let saved=false
+    try {
+      await uploadVideo(clipId,file,fraction=>setVideoUpload({file,fraction}))
+      saved=true
+      setVideoUpload({file,fraction:1,saved:true})
+      await load()
+      notify('视频上传成功')
+    } catch(error) {
+      notify(saved?'视频已保存，版本列表刷新失败，请刷新页面查看。':error.message)
+    } finally {
+      setVideoUpload(null)
+      setBusy(false)
+    }
   }
   async function act(table,id,body) {
     if (busy) return
@@ -297,7 +395,8 @@ function App() {
     const scene=assets.find(v=>ids.includes(v.id)&&v.kind==='场景')
     const shot=data.shots.find(s=>s.clip_id===c.id)
     const focus=shot?.framing.includes('近景') ? 'close' : shot?.framing.includes('双人') ? 'pair' : ''
-    const chosen=data.videos.find(v=>v.clip_id===c.id&&v.selected)
+    const clipVideos=videosByClip.get(c.id)||[]
+    const chosen=clipVideos.find(v=>v.selected)
     const count=data.shots.filter(s=>s.clip_id===c.id).length
     return <article key={c.id} className="card">
       <button className="cardOpen" onClick={()=>{setDraft(null);setClip(c.id)}}>
@@ -306,7 +405,7 @@ function App() {
           <div className="placeholder"><Image size={28}/>{scene?.assetName||'添加场景'}</div>}
           <b>{pad(c.position)}</b><span>{Number(c.seconds)} 秒</span>
         </div>
-        <div className="cardTitle"><strong>{c.title}</strong><Status value={c.status}/></div>
+        <div className="cardTitle"><strong>{c.title}</strong><Status value={c.status} videos={clipVideos}/></div>
         <div className="meta"><Camera size={15}/>{count} 个分镜 <span/> <Boxes size={15}/>{ids.length} 项素材</div>
       </button>
       <div className="arrows">{reorder('clips',c,clips.length)}</div>
@@ -316,7 +415,10 @@ function App() {
     const refs=references(used,clip.prompt)
     const remaining=Math.round((Number(clip.seconds)-duration(shots))*100)/100
     const active=videos.find(v=>v.id===draft?.id)||videos.find(v=>v.selected)||videos[0]
-    return <Modal wide title={'片段 '+pad(clip.position)+'　'+clip.title} close={()=>setClip(null)}>
+    return <Modal wide title={'片段 '+pad(clip.position)+'　'+clip.title} close={()=>{
+      if (videoUpload) return notify('请等待视频保存完成后再关闭片段')
+      setClip(null)
+    }}>
       <div className="editor">
         <section>
           <div className="row"><h3>片段内容</h3><Button icon={Pencil} onClick={()=>edit('clips',clip)}>编辑片段</Button></div>
@@ -346,17 +448,15 @@ function App() {
         </section>
         <section>
           <div className="row"><h3>视频版本 · {videos.length}</h3>
-            <label className="upload"><Upload size={16}/>上传视频<input type="file" accept=".mp4,.mov,.webm,.m4v" disabled={busy}
+            <label className="upload"><Upload size={16}/>{videoUpload?'上传中…':'上传视频'}<input type="file" accept=".mp4,.mov,.webm,.m4v" disabled={busy}
               onChange={e=>{
                 const file=e.target.files[0]
                 if (!file) return
-                const form=new FormData()
-                form.set('file',file)
-                form.set('clip_id',clipId)
-                act('videos',0,form)
+                addVideo(file)
                 e.target.value=''
               }}/></label>
           </div>
+          {videoUpload&&<VideoProgress {...videoUpload}/>}
           {videos.length?<>
             <video key={active.id} controls preload="metadata" src={fileUrl(active)} onError={()=>notify('浏览器无法播放此视频，请检查视频编码。')}/>
             {videos.map((v,i)=><div className="version" key={v.id}>
@@ -364,7 +464,7 @@ function App() {
               {v.selected?<b>已选定</b>:<Button icon={Check} onClick={()=>{setDraft(v);act('videos',v.id,{action:'select'})}}>选定</Button>}
               <Button icon={Trash2} title="删除视频" onClick={()=>remove('videos',v)}/>
             </div>)}
-          </>:<div className="placeholder"><Video size={28}/>上传视频后可在这里预览</div>}
+          </>:!videoUpload&&<div className="placeholder"><Video size={28}/>上传视频后可在这里预览</div>}
           <div className="row"><h3>参考素材 · {used.length}</h3><Button icon={Settings2} onClick={()=>setModal({type:'picker',table:'clips',item:clip})}>选择素材</Button></div>
           <div className="assetGrid">{used.map(tile)}</div>
           <Button icon={Trash2} onClick={()=>remove('clips',clip)}>删除片段</Button>
@@ -412,11 +512,12 @@ function App() {
           </button>)}
         </nav>
       </>}
-      <div className="bottom"><Button icon={CircleStop} onClick={()=>setModal({type:'stop'})}>关闭系统</Button></div>
+      <div className="bottom">{nas?<form action="/logout" method="post"><button type="submit">退出登录</button></form>:
+        <Button icon={CircleStop} onClick={()=>setModal({type:'stop'})}>关闭系统</Button>}</div>
     </aside>
     <main>
       <div className="bar"><div><Clapperboard size={18}/><span title={script?.name}>{script?.name||'短剧管理'}</span><ChevronRight size={14}/>{['片段','剧集资产','成片'].includes(page)&&episode?'第 '+pad(episode.number)+' 集':page}</div>
-        <span className="local">本机运行</span></div>
+        <span className="local">{nas?'NAS · 局域网':'本机运行'}</span></div>
       <div className="workspace">
         {!script?<div className="empty"><Button primary icon={Plus} onClick={()=>edit('scripts')}>新建剧本</Button></div>:
         page==='剧本信息'?<>
@@ -427,13 +528,15 @@ function App() {
             <div className="heroText">
               <div className="episodeTag">第 {pad(episode.number)} 集　生成画幅 {aspect||'沿用即梦'}{!episode.generation_aspect&&aspect?'（自动）':''}</div>
               <h1>{episode.title}</h1>
-              <div className="stats"><Layers size={16}/>{clips.length} 个片段 <Clock3 size={16}/>{clock(duration(clips))} <CheckCircle2 size={16}/>已完成 {done} / {clips.length}</div>
+              <div className="stats"><Layers size={16}/>{clips.length} 个片段 <Clock3 size={16}/>{clock(duration(clips))}
+                {nas&&<span><Video size={16}/>已上传 {uploaded} / {clips.length}</span>}
+                <CheckCircle2 size={16}/>已完成 {done} / {clips.length}</div>
               <div className="progress"><i style={{width:(clips.length?done/clips.length*100:0)+'%'}}/></div>
             </div>
             <Button icon={Pencil} onClick={()=>edit('episodes',{...episode,detected:generationAspect(null,clips)})}>编辑剧集</Button>
           </div>
           <div className="tabs">
-            {nav('片段列表',Clapperboard,'片段')}{nav('剧集资产',FolderOpen)}{nav('成片',Film)}
+            {nav('片段列表',Clapperboard,'片段')}{nav('剧集资产',FolderOpen)}{nas?<span className="local">成片处理请用 Windows 版</span>:nav('成片',Film)}
             <Button title="删除剧集" icon={Trash2} onClick={()=>remove('episodes',episode)}/>
           </div>
           {page==='成片'?<EpisodeCuts key={episode.id} episode={episode} clips={clips} videos={data.videos} request={request} notify={notify} dirty={cutDirty}/>:page==='剧集资产'?<>
@@ -449,7 +552,9 @@ function App() {
             <div className="tools">
               <div className="search"><Search size={16}/><input placeholder="搜索片段、提示词或对白" value={query} onChange={e=>setQuery(e.target.value)}/></div>
               <select aria-label="筛选状态" value={filter} onChange={e=>setFilter(e.target.value)}>
-                <option value="全部">全部状态</option>{statuses.map(s=><option key={s}>{s}</option>)}</select>
+                <option value="全部">全部状态</option>
+                {nas&&<optgroup label="视频版本"><option>已上传</option><option>未上传</option><option>已选定</option></optgroup>}
+                {statuses.map(s=><option key={s}>{s}</option>)}</select>
               <div className="switch">
                 <Button icon={LayoutGrid} title="网格" aria-pressed={grid} onClick={()=>setGrid(true)}/><Button icon={List} title="列表" aria-pressed={!grid} onClick={()=>setGrid(false)}/>
               </div>
@@ -464,7 +569,7 @@ function App() {
     {clip&&clipEditor()}
     {modal&&<Modal title={modal.type==='jimeng'?'连接即梦扩展':modal.type==='edit'?(modal.item.id?'编辑':'新增')+types[modal.table]:modal.type==='picker'?'选择素材':modal.type==='stop'?'关闭系统':'删除'+types[modal.table]} close={close}>
       {modal.type==='jimeng'&&<>
-        <p>在 Chrome 或 Edge 打开扩展管理页，开启开发者模式，选择「加载已解压的扩展程序」，选中 DoermeVideo 的 drama/jimeng-extension 文件夹。</p>
+        <p>在 Chrome 或 Edge 打开扩展管理页，开启开发者模式，选择「加载已解压的扩展程序」，选中 DoermeVideo 的 {nas?'NAS 专用扩展':'drama/jimeng-extension'} 文件夹。</p>
         <p>刷新片场和即梦页面，登录即梦个人空间后再次点击上传。</p>
         <footer><Button onClick={close}>关闭</Button></footer>
       </>}

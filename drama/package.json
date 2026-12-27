@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "build": "vite build",
+    "build:nas": "vite build --mode nas --outDir dist-nas",
+    "deploy:nas": "node nas/deploy.mjs",
     "start": "node server.js"
   },
   "dependencies": {

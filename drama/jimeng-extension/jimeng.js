@@ -355,9 +355,13 @@ async function addReference(field,item,number,checkLibrary) {
   return name
 }
 const ratioControl=box=>find('button,[role="button"]',box).find(el=>/^\d+\s*[:：]\s*\d+\s*\d+[pPkK]\b/.test(caption(el)))
-const durationControl=box=>find('button,[role="button"]',box).find(el=>/^\d+(?:\.\d+)?\s*(?:s|秒)$/i.test(caption(el)))
+const shown=el=>el.checkVisibility({checkVisibilityCSS:true,checkOpacity:true}) && !el.closest('[aria-hidden="true"],[inert]')
+const durationControl=box=>find('button,[role="button"]',box).find(el=>shown(el) && /^\d+(?:\.\d+)?\s*(?:s|秒)$/i.test(caption(el)))
 const readAspect=box=>ratioControl(box)?.innerText.trim().match(/^(\d+)\s*[:：]\s*(\d+)/)?.slice(1).join(':')
-const readSeconds=box=>parseFloat(durationControl(box)?.innerText)
+const readSeconds=box=>{
+  const control=durationControl(box)
+  return control ? parseFloat(caption(control)) : NaN
+}
 
 async function setAspect(box,ratio) {
   if (readAspect(box)===ratio) return
@@ -377,29 +381,67 @@ async function setAspect(box,ratio) {
     if (visible(radio) && toggle.isConnected) toggle.click()
   }
 }
+function durationInput() {
+  return find('input[role="spinbutton"],input[type="number"]').find(el=>
+    el.closest('[role="tooltip"]') || /^\d+\s*[-–~]\s*\d+$/.test(el.placeholder) || el.closest('[role="dialog"]')?.innerText.includes('生成时长'))
+}
+
+async function editSeconds(input,seconds) {
+  // Use the number control's own step handler when available.
+  const current=Number(input.value)
+  const up=current<seconds
+  const key=up ? 'ArrowUp' : 'ArrowDown'
+  const keyCode=up ? 38 : 40
+  const steps=Number.isInteger(current) ? Math.min(20,Math.abs(seconds-current)) : 0
+  for (let i=0;i<steps;i++) {
+    const before=Number(input.value)
+    for (const type of ['keydown','keyup']) {
+      input.dispatchEvent(new KeyboardEvent(type,{key,code:key,keyCode,which:keyCode,bubbles:true,cancelable:true}))
+    }
+    await sleep(80)
+    if (!visible(input) || Number(input.value)===seconds) break
+    if (Number(input.value)!==before+(up ? 1 : -1)) break
+  }
+  if (!visible(input)) return
+  if (Number(input.value)!==seconds) fill(input,String(seconds))
+  input.dispatchEvent(new Event('change',{bubbles:true}))
+  // Allow the controlled input to render before blur commits its pending value.
+  await sleep(200)
+}
+
 async function setSeconds(box,seconds) {
-  if (readSeconds(box)===seconds) return
   if (!Number.isInteger(seconds) || seconds<=0) throw Error('即梦需要整秒，请手动选择')
+  if (readSeconds(box)===seconds) return
   const toggle=durationControl(box)
   if (!enable(toggle)) throw Error('未找到时长按钮')
   toggle.click()
-  let input
   try {
-    input=await get(()=>find('input[role="spinbutton"],input[type="number"]').find(el=>
-      el.closest('[role="tooltip"]') || /^\d+\s*[-–~]\s*\d+$/.test(el.placeholder) || el.closest('[role="dialog"]')?.innerText.includes('生成时长')),
-      '时长输入框',2500)
+    const input=await get(durationInput,'时长输入框',2500)
     const bounds=input.placeholder?.match(/^(\d+)\s*[-–~]\s*(\d+)$/)
     const min=Number(input.min || input.getAttribute('aria-valuemin') || bounds?.[1] || 1)
     const max=Number(input.max || input.getAttribute('aria-valuemax') || bounds?.[2] || Infinity)
     if (!enable(input) || seconds<min || seconds>max) throw Error('当前可选 '+min+'–'+max+' 秒')
+    // A previous edit may have updated only the popover. Trigger a fresh change.
     input.focus()
-    fill(input,String(seconds))
-    input.dispatchEvent(new Event('change',{bubbles:true}))
+    if (Number(input.value)===seconds && min<max) {
+      await editSeconds(input,seconds>min ? seconds-1 : seconds+1)
+      if (!visible(input)) throw Error('时长面板已关闭，请检查外层时长')
+    }
+    await editSeconds(input,seconds)
     input.blur()
-    await get(()=>readSeconds(box)===seconds,'时长回显',2500)
+    await sleep(150)
+    const popup=input.closest('[role="dialog"],[role="tooltip"]')
+    const confirm=popup && (button('确定',popup) || button('确认',popup))
+    if (visible(input) && enable(confirm)) {
+      confirm.click()
+      await sleep(200)
+    }
   } finally {
-    if (visible(input) && toggle.isConnected) toggle.click()
+    if (durationInput() && toggle.isConnected && toggle.getAttribute('aria-expanded')!=='false') toggle.click()
   }
+  await wait(()=>!durationInput() && readSeconds(box)===seconds,'即梦外层时长未更新，请手动选择并核对',3000)
+  await sleep(300)
+  if (durationInput() || readSeconds(box)!==seconds) throw Error('即梦外层时长未保持在 '+seconds+' 秒')
 }
 async function applyVideoSettings(box,{aspect,seconds}) {
   const result=[]
@@ -425,7 +467,6 @@ async function applyVideoSettings(box,{aspect,seconds}) {
 function freeGenerateButton(box) {
   // The collapsed editor and the toolbar both render a submit button.
   // Use only the action group that also shows the actual (not original) price.
-  const shown=el=>el.checkVisibility({checkVisibilityCSS:true,checkOpacity:true}) && !el.closest('[aria-hidden="true"],[inert]')
   const switches=find('[role="switch"]',box).filter(shown)
     .filter(el=>/^0积分畅用$/.test((el.getAttribute('aria-label') || caption(el)).replace(/\s/g,'')))
   const toggle=switches[0]
