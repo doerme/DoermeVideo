@@ -1,0 +1,41 @@
+services:
+  db:
+    image: postgres:17
+    pull_policy: never
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: studio
+      POSTGRES_DB: studio
+      POSTGRES_PASSWORD_FILE: /run/studio-password
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./studio/app/db-password:/run/studio-password:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U studio -d studio"]
+      interval: 5s
+      timeout: 4s
+      retries: 40
+  studio:
+    image: node:24-bookworm-slim
+    pull_policy: never
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    working_dir: /studio/app
+    command: ["node", "server.js"]
+    environment:
+      NODE_ENV: production
+      DRAMA_DATA: /data
+      NAS_HOST: "192.168.5.106:4317"
+    ports:
+      - "192.168.5.106:4317:4317"
+      - "127.0.0.1:4317:4317"
+    volumes:
+      - ./studio/app:/studio/app:ro
+      - ./studio/initial:/studio/initial:ro
+      - files:/data
+volumes:
+  pgdata:
+  files:
