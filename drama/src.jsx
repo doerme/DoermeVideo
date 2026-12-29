@@ -2,9 +2,11 @@ import React, { useState, useEffect, useRef, createContext, useContext } from 'r
 import { createRoot } from 'react-dom/client'
 import { Aperture, BookOpen, Boxes, ChevronDown, ChevronRight, Clapperboard, Clock3, Copy,
   Film, FolderOpen, Image, Layers, List, LayoutGrid, Pencil, Plus, Search, Settings2, Trash2,
-  ArrowUp, ArrowDown, X, Check, Upload, Video, CircleStop, Camera, UserRound, Box, CheckCircle2 } from 'lucide-react'
+  ArrowUp, ArrowDown, X, Check, Upload, Video, CircleStop, Camera, UserRound, Box, CheckCircle2, Play } from 'lucide-react'
 import './style.css'
 import EpisodeCuts from './EpisodeCuts.jsx'
+import EpisodePreview from './EpisodePreview.jsx'
+import { previewQueue } from './preview.js'
 import { categories, references, generationAspect, ratios } from './references.js'
 
 const nas = import.meta.env.MODE==='nas'
@@ -558,6 +560,8 @@ function App() {
               <div className="switch">
                 <Button icon={LayoutGrid} title="网格" aria-pressed={grid} onClick={()=>setGrid(true)}/><Button icon={List} title="列表" aria-pressed={!grid} onClick={()=>setGrid(false)}/>
               </div>
+              <Button icon={Play} disabled={!uploaded||busy} title={uploaded?'按片段顺序预览本集已上传的视频':'本集暂无已上传的视频'}
+                onClick={()=>setModal({type:'playback',queue:previewQueue(clips,videosByClip)})}>视频预览</Button>
               <Button primary icon={Plus} onClick={()=>edit('clips',{seconds:10,status:'待生成'})}>新增片段</Button>
             </div>
             <div className={grid?'cards':'cards list'}>{filtered.map(card)}</div>
@@ -567,7 +571,9 @@ function App() {
       </div>
     </main>
     {clip&&clipEditor()}
-    {modal&&<Modal title={modal.type==='jimeng'?'连接即梦扩展':modal.type==='edit'?(modal.item.id?'编辑':'新增')+types[modal.table]:modal.type==='picker'?'选择素材':modal.type==='stop'?'关闭系统':'删除'+types[modal.table]} close={close}>
+    {modal?.type==='playback'?<Modal wide title={'视频预览 · 第 '+pad(episode.number)+' 集　'+episode.title} close={close}>
+      <EpisodePreview queue={modal.queue} fileUrl={fileUrl} clock={clock} notify={notify}/>
+    </Modal>:modal&&<Modal title={modal.type==='jimeng'?'连接即梦扩展':modal.type==='edit'?(modal.item.id?'编辑':'新增')+types[modal.table]:modal.type==='picker'?'选择素材':modal.type==='stop'?'关闭系统':'删除'+types[modal.table]} close={close}>
       {modal.type==='jimeng'&&<>
         <p>在 Chrome 或 Edge 打开扩展管理页，开启开发者模式，选择「加载已解压的扩展程序」，选中 DoermeVideo 的 {nas?'NAS 专用扩展':'drama/jimeng-extension'} 文件夹。</p>
         <p>刷新片场和即梦页面，登录即梦个人空间后再次点击上传。</p>

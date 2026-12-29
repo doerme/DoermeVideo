@@ -1,0 +1,32 @@
+.episodePlayer{display:flex;flex-direction:column;gap:12px;min-width:0}
+.previewCaption,.previewTimeline,.previewControls{display:flex;align-items:center;gap:12px}
+.previewCaption strong{font-size:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.previewCaption span{margin-left:auto;padding:3px 10px;background:var(--light);color:var(--purple);border-radius:6px;white-space:nowrap}
+.previewScreen{position:relative;display:grid;place-items:center;background:#100f16;color:white;border-radius:10px;overflow:hidden;height:clamp(180px,calc(91dvh - 235px),605px)}
+.previewScreen video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;cursor:pointer}
+.previewLoading{position:absolute;bottom:12px;background:#171421bf;border-radius:8px;padding:6px 12px;pointer-events:none}
+.previewScreen>button{position:relative;border:1px solid #ffffff55;color:white;background:#211d31c9;width:60px;height:60px;border-radius:50%}
+.previewScreen>button:hover{background:var(--purple)}
+.previewScreen>button svg{width:26px;height:26px}
+.previewProblem{text-align:center;padding:12px}
+.previewProblem p{margin-bottom:12px}
+.previewProblem button{margin:0 5px}
+.previewProblem button:not(.primary){color:var(--ink)}
+.episodePlayer input[type=range]{accent-color:var(--purple);padding:0;cursor:pointer;min-width:0}
+.episodePlayer input:disabled{cursor:default}
+.previewTimeline input{flex:1;touch-action:pan-y}
+.previewTimeline span,.previewCaption span{font-variant-numeric:tabular-nums;font-size:13px}
+.previewControls{gap:6px}
+.previewControls button{padding:8px;border:none;background:transparent;color:inherit}
+.previewControls button:hover:enabled{color:var(--purple);background:var(--light)}
+.previewControls .previewPlay{background:var(--purple);color:white;border-radius:50%}
+.previewControls .previewMute{margin-left:auto}
+.previewControls input{width:100px;margin-right:10px}
+.episodePlayer:fullscreen{background:#100f16;padding:16px;color:white}
+.episodePlayer:fullscreen .previewScreen{flex:1;min-height:0}
+@media(max-width:580px){
+  .previewControls{gap:2px}
+  .previewControls input{width:68px;margin-right:2px}
+  .previewControls button{padding:7px}
+  .previewTimeline{gap:6px}
+}
