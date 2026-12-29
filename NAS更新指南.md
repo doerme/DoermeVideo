@@ -175,8 +175,9 @@ du -sh "$backup/studio.dump" "$backup/media"
 
 ### 构建、部署与回退
 
+- **仅从扩展 1.6.0 升到 1.6.1** 时，无需更新片场服务。等当前任务完成，记下首个未提交的片段并停止旧队列。备份并替换扩展目录，重新加载扩展，刷新即梦页面。核对已提交记录，清空旧草稿及顶部素材后，从首个未提交的片段重新开始。
 - 在 `drama` 中运行 `npm run extension:nas` 可以单独生成 NAS 扩展。完整的 `npm run bundle:nas` 会同时生成应用、扩展和适用于当前项目的 `compose-returns-160.yaml`。产物在 `.data/nas-release`。Windows 版源码目录仍指向本机，NAS 扩展由构建脚本设置局域网地址。
-- 先将 `app-returns-160.zip` 解压到 `docker/studio4317/studio/app-returns-160`，将 `DoermeVideo-NAS-jimeng-1.6.0.zip` 解压到 `docker/jimeng-chromium/config` 下的独立版本目录。分别确认根目录含 `server.js`、`jimengReturns.js` 和 `manifest.json`。
+- 完整部署时，将 `app-returns-160.zip` 解压到 `docker/studio4317/studio/app-returns-160`，将 `DoermeVideo-NAS-jimeng-1.6.1.zip` 解压到 `docker/jimeng-chromium/config` 下的独立版本目录。分别确认根目录含 `server.js`、`jimengReturns.js` 和 `manifest.json`。
 - 等待生成、上传、字幕和成片任务完成，备份扩展目录。按上文流程停片场并校验应用、数据库及媒体卷备份。保留当前镜像、凭据、端口、网络和数据卷，在原 Compose 项目中仅将应用挂载源从 `./studio/app-subtitles` 切换为 `./studio/app-returns-160`。启动时自动创建回传记录表，无需导入数据。
 - 备份旧的 `config/extension` 并将新版目录改名为 `extension`。使用绿联文件管理时请上传整个 ZIP 并在 NAS 解压。单独上传 JS 可能导致 Chromium 容器无法读取脚本。在远程 Chromium 的 `chrome://extensions` 重新加载 NAS 版扩展，刷新即梦对话和片场页，按提示登录。先核对一条成片和重复扫描，再批量回传。回退时恢复原扩展目录及原有 Compose 挂载，保留新增表和视频，无需覆盖数据库。
 

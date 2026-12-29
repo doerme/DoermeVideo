@@ -57,22 +57,23 @@ function queueField() {
   return fields[0]
 }
 
-function snapshot({editor,box}) {
-  const media=find('button,[role="button"]',box).filter(el=>!editor.contains(el))
-    .map(el=>[caption(el),el.title,el.getAttribute('aria-label')].find(s=>/^(?:移除|删除)\s*·|^(?:图片|视频|音频)\s*\d+$/.test(s)))
-    .filter(Boolean)
+function promptSignature(editor) {
   const tags=find('[contenteditable="false"],button,[role="button"]',editor)
     .map(el=>el.getAttribute('aria-label') || el.innerText || el.title).filter(Boolean)
-  const images=find('img,video,audio',box).filter(el=>!el.closest('[class*="prompt-editor-sizer-"]'))
-    .map(el=>(el.currentSrc || el.src || '').split('?')[0])
-  return JSON.stringify([editor.innerText,tags,images,media])
+  const images=find('img,video,audio',editor).map(mediaSource)
+  return JSON.stringify([editor.innerText,tags,images])
 }
 
-function clearPrevious(field,draft) {
-  if (!draftIssue(field)) return
-  if (!draft || draft.url!==location.href || snapshot(field)!==draft.signature)
-    throw Error('发现手动草稿或参考素材变化，已保留。请处理并清空输入框后继续。')
-  const {editor}=field
+const traySignature=({media,images,present})=>JSON.stringify([media,images,present])
+const hasMaterials=(tray,draft)=>tray.present || draft?.thumbnails?.some(src=>tray.images.includes(src))
+function queueDraft(field,url,emptyImages) {
+  const tray=referenceTray(field)
+  // The toolbar can contain permanent icons. Only wait for images added by this clip.
+  const thumbnails=tray.images.filter(src=>!emptyImages.includes(src))
+  return {url,prompt:promptSignature(field.editor),tray:traySignature(tray),thumbnails}
+}
+
+function clearPrompt(editor,draft) {
   editor.focus()
   const range=document.createRange()
   range.selectNodeContents(editor)
@@ -81,14 +82,48 @@ function clearPrevious(field,draft) {
   selection.addRange(range)
   if (selection.anchorNode && editor.contains(selection.anchorNode) && editor.contains(selection.focusNode)) {
     if (document.execCommand('delete')) return
-    if (document.hidden && snapshot(field)===draft.signature) {
+    if (document.hidden && promptSignature(editor)===draft.prompt) {
       // ProseMirror handles a selected range through its own Backspace keymap.
       editor.dispatchEvent(new KeyboardEvent('keydown',{key:'Backspace',code:'Backspace',
         keyCode:8,which:8,bubbles:true,cancelable:true}))
-      if (!draftIssue(field)) return
+      return
     }
   }
   throw Error('无法清理上一段原稿，请手动核对输入框。')
+}
+
+async function clearPrevious(field,draft,guard) {
+  const {editor}=field
+  const changed='发现手动草稿或参考素材变化，已保留。请处理并清空输入框后继续。'
+  const remaining='顶部仍有上一段参考素材，请核对并点击「清空素材」后继续。'
+  let tray=referenceTray(field)
+  const prompt=promptIssue(editor)
+  if (!prompt && !hasMaterials(tray,draft)) return
+  // The site may already have cleared the prompt while retaining the entire strip.
+  // Never take an empty prompt or a generic clear button as proof of ownership.
+  if (!draft || draft.url!==location.href || traySignature(tray)!==draft.tray) throw Error(changed)
+  if (tray.clear.length>1) throw Error(remaining)
+  if (prompt) {
+    if (promptSignature(editor)!==draft.prompt) throw Error(changed)
+    clearPrompt(editor,draft)
+    await wait(()=>{
+      guard.assert()
+      return !promptIssue(editor)
+    },'上一段提示词未清空，请核对输入框后继续。',3000)
+    await sleep(350)
+  } else if (!draft.thumbnails.length && !tray.media.length) throw Error(changed)
+  guard.assert()
+  tray=referenceTray(field)
+  if (promptIssue(editor)) throw Error(changed)
+  if (!hasMaterials(tray,draft)) return
+  if (traySignature(tray)!==draft.tray) throw Error(changed)
+  if (tray.clear.length!==1 || !enable(tray.clear[0])) throw Error(remaining)
+  tray.clear[0].click()
+  await wait(()=>{
+    guard.assert()
+    if (promptIssue(editor)) throw Error(changed)
+    return !hasMaterials(referenceTray(field),draft)
+  },remaining,5000)
 }
 
 let operation
@@ -120,11 +155,12 @@ function guardQueue(message,field) {
   }
   guard.submit=async(row,labels)=>{
     const {editor,box}=field
-    const draft={signature:snapshot(field),url}
+    const draft=queueDraft(field,url,guard.emptyImages)
     await guard.signal('draft',{draft})
     const validate=()=>{
       guard.assert()
-      if (snapshot(field)!==draft.signature || !labels.every(label=>tag(editor,label)) ||
+      if (promptSignature(editor)!==draft.prompt || traySignature(referenceTray(field))!==draft.tray ||
+          !labels.every(label=>tag(editor,label)) ||
           (row.aspect && readAspect(box)!==row.aspect) || readSeconds(box)!==row.seconds)
         throw Error('草稿、引用或参数已变化，已暂停。')
       const result=freeGenerateButton(box)
@@ -169,10 +205,13 @@ async function runClip(message) {
   for (const name of events) document.addEventListener(name,interrupt,true)
   try {
     await guard.signal('check')
-    clearPrevious(field,message.draft)
+    await clearPrevious(field,message.draft,guard)
     await sleep(350)
     guard.assert()
-    if (draftIssue(field)) throw Error('仍有草稿或参考素材，请手动核对后继续。')
+    const tray=referenceTray(field)
+    if (hasMaterials(tray,message.draft) || promptIssue(field.editor))
+      throw Error('仍有草稿或参考素材，请手动核对后继续。')
+    guard.emptyImages=tray.images
     const result=await insertClip(field,{panelTask:message.task,guard})
     if (result.error) throw Error(result.error)
     return {clicked:true}

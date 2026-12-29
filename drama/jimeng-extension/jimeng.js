@@ -306,11 +306,34 @@ function videoEditor(target) {
     return {editor,box}
   }
 }
-function draftIssue({editor,box}) {
-  const media=find('button,[role="button"]',box).some(el=>!editor.contains(el) &&
-    [caption(el),el.getAttribute('aria-label'),el.title].some(label=>/^(?:移除|删除)\s*·|^(图片|视频|音频)\s*\d+$/.test(label)))
-  if (media) return '已有参考素材，请先核对或移除后再粘贴。'
+function mediaSource(el) {
+  const src=el.currentSrc || el.src || el.style.backgroundImage.match(/^url\(["']?(.*?)["']?\)$/)?.[1]
+  return src?.split('?')[0]
+}
+// Jimeng keeps the reference strip outside the editable prompt. Its clear
+// action can be a plain text control, even when the cards have no remove label.
+function referenceTray({editor,box}) {
+  const outside=el=>!editor.contains(el) &&
+    !el.closest('[class*="prompt-editor-sizer-"],[data-generated-record-key],[aria-hidden="true"],[inert]')
+  const controls=find('button,[role="button"],[aria-label],[title]',box).filter(outside)
+  const labels=el=>[caption(el),el.getAttribute('aria-label'),el.title]
+  const media=controls.map(el=>labels(el).find(label=>
+    /^(?:移除|删除)\s*·|^(?:图片|视频|音频)\s*\d+$/.test(label))).filter(Boolean)
+  let clear=controls.filter(el=>labels(el).includes('清空素材') && shown(el) && typeof el.click==='function')
+  // A label and its enclosing button can both carry the same accessible name.
+  clear=clear.filter(el=>!clear.some(parent=>parent!==el && parent.contains(el)))
+  if (!clear.length) clear=find('span,div,a',box).filter(el=>el.textContent.trim()==='清空素材' &&
+    (!el.childElementCount || [...el.children].every(child=>!child.textContent.trim())) && outside(el) && shown(el))
+  const images=find('img,video,audio,[style*="background-image"]',box).filter(outside)
+    .map(mediaSource).filter(Boolean)
+  return {clear,media,images,present:media.length>0 || clear.some(enable)}
+}
+function draftIssue(field) {
+  if (referenceTray(field).present) return '已有参考素材，请先核对或移除后再粘贴。'
+  return promptIssue(field.editor)
+}
 
+function promptIssue(editor) {
   // Jimeng renders the example and its @ button inside the editable area.
   // Inspect a copy so the live selection, undo history and draft are untouched.
   const copy=editor.cloneNode(true)
