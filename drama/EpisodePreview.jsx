@@ -2,6 +2,7 @@ import React, {useCallback, useEffect, useLayoutEffect, useRef, useState} from '
 import {Maximize, Minimize, Pause, Play, RotateCcw, SkipBack, SkipForward, Volume2, VolumeX} from 'lucide-react'
 import {locateTime, timeline} from './preview.js'
 import './preview.css'
+import {useSubtitles,SubtitleControls,SubtitleOverlay,SubtitlePanel,SubtitleStatus} from './PreviewSubtitles.jsx'
 
 const label = item=>'片段 '+String(item.position).padStart(2,'0')
 
@@ -74,6 +75,7 @@ function ClipVideo({item, src, preload, update, controls}) {
       onSeeked={e=>setWaiting(e.currentTarget.readyState<2)}
       onClick={controls?.toggle} onEnded={controls?.next}
       onTimeUpdate={controls && (e=>controls.setTime(e.currentTarget.currentTime))}/>
+    {target && controls.showCues && <SubtitleOverlay video={ref} cues={controls.cues} style={controls.style}/>}
     {target && waiting && <span className="previewLoading" role="status">正在加载视频…</span>}
   </>
 }
@@ -82,7 +84,7 @@ function Control({icon:Icon,label,...props}) {
   return <button type="button" aria-label={label} title={label} {...props}><Icon size={19}/></button>
 }
 
-export default function EpisodePreview({queue,fileUrl,clock,notify}) {
+export default function EpisodePreview({queue,fileUrl,clock,notify,episode,request,dirty}) {
   const player = useRef()
   const [items,setItems] = useState(queue)
   const [target,setTarget] = useState({index:0,offset:0})
@@ -92,6 +94,8 @@ export default function EpisodePreview({queue,fileUrl,clock,notify}) {
   const [volume,setVolume] = useState(1)
   const [muted,setMuted] = useState(false)
   const [fullscreen,setFullscreen] = useState(false)
+  const subs=useSubtitles(episode,request,items,dirty,notify)
+  const pause=()=>setPlaying(false)
   const {index} = target
   const current = items[index]
   const finished = !current
@@ -134,6 +138,7 @@ export default function EpisodePreview({queue,fileUrl,clock,notify}) {
     } catch {notify('浏览器未能切换全屏，请重试。')}
   }
   const controls = {target,playing:playing && scrub===null,volume,muted,setPlaying,
+    showCues:subs.visible && !!subs.data && scrub===null,cues:subs.cues(current?.id),style:subs.style,
     toggle,setTime,next:()=>go(index+1,0,index+1<items.length)}
 
   // Only the next clip buffers video. Read the remaining durations two at a time.
@@ -143,7 +148,8 @@ export default function EpisodePreview({queue,fileUrl,clock,notify}) {
   const progressText = line.total || !items.length ? clock(progress)+' / '+clock(line.total) :
     unavailable ? label(unavailable)+' 时长读取失败' : '读取时长 '+line.loaded+' / '+items.length
 
-  return <div className="episodePlayer" ref={player}>
+  return <div className={'episodePlayer'+(subs.panel?' withPanel':'')} ref={player}>
+    <div className="previewMain">
     <div className="previewCaption" aria-live="polite">
       <strong>{current ? label(current)+' · '+current.title : items.length?'本集预览结束':'暂无可播放的视频'}</strong>
       <span>{Math.min(index+1,items.length)} / {items.length}</span>
@@ -174,6 +180,7 @@ export default function EpisodePreview({queue,fileUrl,clock,notify}) {
       <Control className="previewPlay" icon={finished?RotateCcw:playing&&!failed?Pause:Play}
         label={finished?'从头播放':playing&&!failed?'暂停':'播放'} disabled={!items.length || failed} onClick={toggle}/>
       <Control icon={SkipForward} label="下一段" disabled={index>=items.length-1 || failed} onClick={()=>go(index+1)}/>
+      <SubtitleControls subs={subs} items={items} pause={pause}/>
       <Control className="previewMute" icon={muted||!volume?VolumeX:Volume2} label={muted||!volume?'取消静音':'静音'}
         onClick={()=>{if (!volume) setVolume(1);setMuted(!muted && !!volume)}}/>
       <input type="range" aria-label="音量" min="0" max="1" step="0.01" value={muted?0:volume}
@@ -181,5 +188,8 @@ export default function EpisodePreview({queue,fileUrl,clock,notify}) {
       {document.fullscreenEnabled && <Control icon={fullscreen?Minimize:Maximize} label={fullscreen?'退出全屏':'全屏'}
         onClick={toggleFullscreen}/>}
     </div>
+    <SubtitleStatus subs={subs}/>
+    </div>
+    <SubtitlePanel subs={subs} items={items} index={index} time={time} go={go} pause={pause}/>
   </div>
 }

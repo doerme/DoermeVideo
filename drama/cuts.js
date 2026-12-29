@@ -123,9 +123,15 @@ async function modify(db,episode,body,discard){
         action==='save'&&JSON.stringify(cut.cues.map(c=>c.text))!==JSON.stringify(rows.map(c=>c.text))?'已编辑':cut.proof])).rows[0]
 }
 
+// Both workflows share one CPU-intensive lane in the studio process.
+export function enqueueMedia(app,work){
+  app.locals.cutJobs=(app.locals.cutJobs||0)+1
+  app.locals.mediaQueue=(app.locals.mediaQueue||Promise.resolve()).then(work)
+    .catch(console.error).finally(()=>{app.locals.cutJobs--})
+}
+
 export async function mountCuts(app,pool){
   await pool.query("UPDATE episode_cuts SET revision=revision+1,phase='', message='任务中断，已保留已保存的内容，请重试。' WHERE phase<>''")
-  let queue=Promise.resolve()
   const router=Router()
   router.get('/:episode',async(req,res)=>{
     const result=await pool.query('SELECT * FROM episode_cuts WHERE episode_id=$1 ORDER BY id DESC',[req.params.episode])
@@ -141,11 +147,8 @@ export async function mountCuts(app,pool){
     })
     for(const file of discard.filter(Boolean))await unlink(join(media,file)).catch(console.error)
     if(cut?.phase){
-      app.locals.cutJobs=(app.locals.cutJobs||0)+1
-      queue=queue.then(()=>processCut(pool,cut,action==='retry'?'merge':action))
-        .catch(error=>update(pool,cut.id,{phase:'',message:'处理失败：'+error.message.slice(-420)}))
-        .catch(console.error)
-        .finally(()=>{app.locals.cutJobs--})
+      enqueueMedia(app,()=>processCut(pool,cut,action==='retry'?'merge':action)
+        .catch(error=>update(pool,cut.id,{phase:'',message:'处理失败：'+error.message.slice(-420)})))
     }
     res.json({id:cut?.id})
   })

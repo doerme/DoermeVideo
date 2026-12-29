@@ -17,7 +17,8 @@ services:
       timeout: 4s
       retries: 40
   studio:
-    image: node:24-bookworm-slim
+    image: studio-subtitles:1.8.2-arm64
+    platform: linux/arm64
     pull_policy: never
     restart: unless-stopped
     depends_on:
@@ -28,12 +29,16 @@ services:
     environment:
       NODE_ENV: production
       DRAMA_DATA: /data
+      STUDIO_SECRETS: /run/studio
+      STUDIO_EXISTING: "1"
       NAS_HOST: "192.168.5.106:4317"
     ports:
       - "192.168.5.106:4317:4317"
       - "127.0.0.1:4317:4317"
     volumes:
-      - ./studio/app:/studio/app:ro
+      - ./studio/app-subtitles:/studio/app:ro
+      - ./studio/app/db-password:/run/studio/db-password:ro
+      - ./studio/app/login.sha256:/run/studio/login.sha256:ro
       - ./studio/initial:/studio/initial:ro
       - files:/data
 volumes:

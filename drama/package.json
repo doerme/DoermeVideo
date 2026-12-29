@@ -6,6 +6,7 @@
   "scripts": {
     "build": "vite build",
     "build:nas": "vite build --mode nas --outDir dist-nas",
+    "bundle:nas": "node nas/bundle.mjs",
     "deploy:nas": "node nas/deploy.mjs",
     "start": "node server.js"
   },
@@ -14,7 +15,9 @@
     "express": "^5.1.0",
     "lucide-react": "^0.539.0",
     "multer": "^2.0.2",
+    "opencc-js": "1.4.2",
     "pg": "^8.16.3",
+    "pinyin-pro": "3.29.5",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },

@@ -1,0 +1,69 @@
+.previewMain{display:flex;flex-direction:column;gap:12px;min-width:0;min-height:0}
+.episodePlayer:fullscreen .previewMain{flex:1}
+.episodePlayer.withPanel{display:grid;grid-template-columns:minmax(0,1fr) 348px;gap:18px}
+.episodePlayer:has(.subtitleNotice) .previewScreen{height:clamp(180px,calc(91dvh - 280px),570px)}
+.subtitleFrame{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);pointer-events:none;overflow:hidden}
+.subtitleFrame>div{position:absolute;inset-inline:5.5%;text-align:center;font-family:"Noto Sans CJK SC","Microsoft YaHei",sans-serif;line-height:1.32;paint-order:stroke fill;white-space:pre-line;overflow-wrap:anywhere}
+.subtitleActions,.subtitleTools,.subtitleHeading,.subtitleNotice,.subtitleDownloads div,.subtitleStyles label,.subtitleLines>div>div{display:flex;align-items:center;gap:6px}
+.subtitleActions{margin-left:12px;padding-left:14px;border-left:1px solid var(--border)}
+.subtitleActions button{font-size:13px;gap:5px}
+.subtitleActions button[aria-pressed=true],.subtitleActions .subtitleGenerate{background:var(--light);color:var(--purple)}
+.subtitleActions .subtitleGenerate{font-weight:600}
+.subtitleNotice{background:var(--light);color:var(--purple);border-radius:9px;padding:7px 12px;font-size:13px;overflow-wrap:anywhere;justify-content:space-between}
+.subtitleNotice.problem,.subtitlePanel p[role=alert]{color:#922b39;background:#fff0ef}
+.subtitleNotice progress{accent-color:var(--purple);max-width:30%}
+.subtitleNotice button,.subtitlePanel button:not(.primary){font-size:13px;padding:5px 8px}
+.subtitlePanel{display:flex;flex-direction:column;gap:12px;border-left:1px solid var(--border);padding:0 0 0 16px;min-width:0;max-height:min(75dvh,750px);overflow:auto;overscroll-behavior:contain;color:var(--ink)}
+.episodePlayer:fullscreen .subtitlePanel{background:white;padding:12px;border-radius:10px;max-height:100%}
+.subtitlePanel>*{flex-shrink:0}
+.subtitlePanel select{max-width:100%;text-overflow:ellipsis}
+.subtitleHeading,.subtitleTools,.subtitleStyles label{justify-content:space-between}
+.subtitleHeading b{font-size:16px}
+.subtitleHeading button,.subtitleLines button{border:0;background:transparent;color:var(--muted)}
+.subtitlePanel label{display:flex;align-items:center;gap:8px;font-size:13px}
+.subtitleStyles{background:#f6f5fb;border-radius:9px;padding:10px 12px;font-size:13px}
+.subtitleStyles summary{cursor:pointer;color:var(--purple)}
+.subtitleStyles label{margin-top:9px}
+.subtitleStyles input[type=color]{padding:1px;width:50px;height:24px}
+.subtitleStyles input[type=range]{margin-left:auto;width:55%}
+.subtitleStyles b{min-width:24px}
+.subtitleLines{display:flex;flex-direction:column;gap:8px;overflow-y:auto;min-height:100px;flex:1}
+.subtitleLines>div{border:1px solid var(--border);padding:7px;border-radius:9px}
+.subtitleLines>div.selected{border-color:var(--purple);background:#f8f6ff}
+.subtitleLines>div>div{margin-bottom:6px;justify-content:space-between}
+.subtitleLines label{gap:2px;min-width:0}
+.subtitleLines input{font-variant-numeric:tabular-nums;width:80px;padding:4px}
+.subtitleLines textarea{width:100%;padding:6px;display:block;resize:vertical}
+.subtitlePanel p,.subtitlePanel small{font-size:13px;overflow-wrap:anywhere;color:var(--muted);line-height:1.6}
+.subtitleDownloads{border-top:1px solid var(--border);padding-top:16px;display:grid;gap:10px}
+.subtitleDownloads a{display:flex;align-items:center;gap:5px;font-size:13px;text-decoration:none;color:var(--purple);padding:8px 10px;border-radius:8px;background:var(--light)}
+@media(max-width:1140px){
+  .withPanel .previewControls{flex-wrap:wrap}
+  .withPanel .subtitleActions{order:1;flex:0 0 100%;justify-content:center;margin:0;border:0;padding:0}
+}
+@media(max-width:880px){
+  .episodePlayer.withPanel{display:flex;gap:12px}
+  .subtitlePanel{border:0;border-top:1px solid var(--border);padding:12px 0 0;max-height:52dvh}
+  .withPanel .previewScreen{height:clamp(140px,32dvh,340px)}
+  .episodePlayer:fullscreen.withPanel{overflow:auto}
+  .episodePlayer:fullscreen.withPanel .previewMain{min-height:60dvh}
+  .episodePlayer:fullscreen.withPanel .subtitlePanel{flex:none;max-height:65dvh}
+  .previewControls{flex-wrap:wrap}
+  .subtitleActions{order:1;flex:0 0 100%;justify-content:center;margin:0;border:0;padding:0}
+}
+@media(max-width:580px){
+  dialog.wide:has(.episodePlayer) header h2{font-size:16px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+  .episodePlayer .previewScreen{height:clamp(160px,calc(90dvh - 300px),560px)}
+  .withPanel .previewMain .previewScreen{height:clamp(140px,30dvh,320px)}
+  .subtitleActions{gap:2px;margin-top:6px;justify-content:space-evenly}
+  .subtitleActions button{font-size:12px;padding:7px 5px;gap:3px}
+  .subtitleActions button span{display:none}
+  .subtitleTools button{font-size:12px}
+}
+@media(max-width:370px){
+  .subtitleActions button{padding:6px 3px}
+  .subtitleActions button:last-child svg{display:none}
+  .subtitleLines input{width:100%;padding:4px 0}
+  .subtitleLines>div>div{gap:3px}
+  .subtitleNotice button,.subtitlePanel button:not(.primary){padding:5px}
+}

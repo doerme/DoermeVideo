@@ -103,3 +103,28 @@ CREATE TABLE IF NOT EXISTS episode_cuts (
   sub text
 );
 CREATE INDEX IF NOT EXISTS episode_cuts_by_episode ON episode_cuts(episode_id,id);
+
+-- Times in video_subtitles are relative to the original video, in milliseconds.
+CREATE TABLE IF NOT EXISTS video_subtitles (
+  video_id integer PRIMARY KEY REFERENCES videos ON DELETE CASCADE,
+  revision integer NOT NULL DEFAULT 1,
+  status text NOT NULL CHECK (status IN ('recognized','edited','failed')),
+  ms integer NOT NULL DEFAULT 0,
+  cues jsonb NOT NULL DEFAULT '[]',
+  error text NOT NULL DEFAULT ''
+);
+-- One durable pending/running task per episode. Keep the last good pair while exporting.
+CREATE TABLE IF NOT EXISTS episode_subtitles (
+  episode_id integer PRIMARY KEY REFERENCES episodes ON DELETE CASCADE,
+  revision integer NOT NULL DEFAULT 0,
+  style jsonb NOT NULL,
+  task jsonb,
+  queued_at timestamptz,
+  message text NOT NULL DEFAULT '',
+  movie text,
+  sub text,
+  exported_at timestamptz,
+  exported_revision integer,
+  exported_ids jsonb,
+  CHECK ((movie IS NULL) = (sub IS NULL))
+);

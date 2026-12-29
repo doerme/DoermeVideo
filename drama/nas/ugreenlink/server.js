@@ -1,16 +1,18 @@
 import express from 'express'
 import {readFileSync} from 'node:fs'
 import {randomBytes,createHash} from 'node:crypto'
-import {startDatabase,media} from './database.js'
+import {join} from 'node:path'
+import {startDatabase,media,secrets} from './database.js'
 import {api} from './api.js'
 import {mountCuts} from './cuts.js'
+import {mountSubtitles} from './subtitles.js'
 
 const host=process.env.NAS_HOST||'192.168.5.106:4317'
 const url='http://'+host
 const remoteHost='app-4317-dh4300plus-3d67.cn82.ugdocker.link'
 const remoteOrigin='https://'+remoteHost
 const app=express()
-const passwordHash=readFileSync('login.sha256','utf8').trim()
+const passwordHash=readFileSync(join(secrets,'login.sha256'),'utf8').trim()
 const panels=new Map()
 const sessions=new Map()
 const ttl=12*3600
@@ -68,6 +70,7 @@ app.post('/api/cuts/:episode',(req,res,next)=>{
 })
 const db=await startDatabase()
 await mountCuts(app,db.pool)
+await mountSubtitles(app,db.pool)
 app.use('/api',api(db.pool))
 const server=app.listen(4317,'0.0.0.0',()=>console.log('片场已启动',url))
 process.once('SIGTERM',()=>server.close(()=>db.stop()))

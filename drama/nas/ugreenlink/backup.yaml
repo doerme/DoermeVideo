@@ -1,0 +1,59 @@
+# Create as a separate project next to studio4317. Stop studio4317 before running.
+# Only the backup destination is writable. A failed attempt leaves no COMPLETE marker.
+services:
+  snapshot:
+    image: postgres:17
+    pull_policy: never
+    restart: "no"
+    network_mode: none
+    read_only: true
+    volumes:
+      - type: bind
+        source: ../studio4317
+        target: /project
+        read_only: true
+        bind:
+          create_host_path: false
+      - database:/database:ro
+      - files:/files:ro
+      - ./snapshots:/snapshots
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        umask 077
+        export LC_ALL=C
+        stopped() {
+          test "$$(cat /database/PG_VERSION)" = 17
+          test ! -e /database/postmaster.pid
+          pg_controldata /database | grep -E '^Database cluster state: +shut down$$'
+        }
+        stopped
+        cd /project
+        test -s studio/app/server.js
+        test -s studio/app/db-password
+        test -s studio/app/login.sha256
+        test -s docker-compose.yaml
+        test -d /files/media
+        test -n "$$(ls -A /files/media)"
+        dest=$$(mktemp -d /snapshots/studio4317-XXXXXXXX)
+        echo "Backing up to $$dest"
+        tar -cf "$$dest/application.tar" docker-compose.yaml studio
+        tar -C /database -cf "$$dest/postgres17.tar" .
+        tar -C /files -cf "$$dest/files.tar" .
+        tar -df "$$dest/application.tar"
+        tar -C /database -df "$$dest/postgres17.tar"
+        tar -C /files -df "$$dest/files.tar"
+        stopped
+        cd "$$dest"
+        sha256sum *.tar > SHA256SUMS
+        sha256sum -c SHA256SUMS
+        du -h *.tar
+        date -u > COMPLETE
+        echo "STUDIO BACKUP VERIFIED $$dest"
+volumes:
+  database:
+    external: true
+    name: studio4317_pgdata
+  files:
+    external: true
+    name: studio4317_files

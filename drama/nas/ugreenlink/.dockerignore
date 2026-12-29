@@ -1,0 +1,5 @@
+*
+!Dockerfile
+!whisper-v1.8.2.tar.gz
+!ggml-base-q5_1.bin
+!ggml-silero-v5.1.2.bin

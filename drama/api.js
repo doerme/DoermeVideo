@@ -115,6 +115,18 @@ async function associate(db, table, id, versions) {
 }
 
 async function remove(db, table, id, discarded) {
+  if (['scripts','episodes','clips','videos'].includes(table)) {
+    const scope={
+      scripts:'SELECT id FROM episodes WHERE script_id=$1', episodes:'SELECT $1::int',
+      clips:'SELECT episode_id FROM clips WHERE id=$1',
+      videos:'SELECT c.episode_id FROM clips c JOIN videos v ON v.clip_id=c.id WHERE v.id=$1'
+    }[table]
+    const {rows}=await db.query('SELECT task,movie,sub FROM episode_subtitles WHERE episode_id IN ('+scope+')',[id])
+    ensure(!rows.some(row=>row.task),'请等智能字幕任务结束后再删除。')
+    if (table==='scripts'||table==='episodes') {
+      for(const {movie,sub} of rows) if(movie)discarded.push(movie,sub)
+    }
+  }
   if (table === 'shots') {
     const count = await db.query('SELECT count(*) FROM shots WHERE clip_id=(SELECT clip_id FROM shots WHERE id=$1)', [id])
     ensure(Number(count.rows[0].count) > 1, '每段至少保留一个分镜。')

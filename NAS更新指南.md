@@ -6,10 +6,23 @@
 | --- | --- |
 | 剧本、剧集、片段、分镜、参考图或视频 | 在 NAS 片场编辑或上传，保存后刷新即梦插件侧栏 |
 | 网页界面，例如视频上传进度 | 用下方脚本发布 NAS 版页面 |
-| 服务端代码或应用依赖 | 备份后更新 `studio/app`，启动应用容器并验收 |
+| 服务端代码或应用依赖 | 备份后更新当前挂载的应用目录，启动应用容器并验收 |
 | 镜像版本、端口、挂载目录或环境变量 | 修改现有项目的 Compose 配置并重新部署 |
 | 即梦插件 | 在电脑上更新 NAS 版扩展，重新加载并刷新相关页面 |
 | Windows 本地版新增的内容 | 少量改动在 NAS 补录，批量迁移先核对两端差异 |
+
+## 智能字幕首次升级
+
+本次升级涉及应用、数据库和 ARM64 镜像。请先部署服务端，再使用日常静态网页发布命令。以下步骤针对已有的 `studio4317`，原数据库中必须有 `nas_install` 记录。若项目名称、命名卷、主机地址或目录结构有变化，先按实际配置调整。
+
+1. 在 Windows 的 `drama` 目录执行 `npm ci` 和 `npm run bundle:nas`。输出位于 `.data/nas-release`。打包会校验 whisper.cpp v1.8.2、ggml-base-q5_1、Silero VAD 的 SHA-256，复用本地缓存。包内不含账号凭据、数据库或素材。
+2. 将 `studio-runtime-182.zip` 解压到共享文件夹 `docker/studio-runtime-182`。在绿联 Docker 中用此目录创建独立项目，导入 `build.yaml`。构建需要本地 `node:24-bookworm-slim` ARM64 基础镜像及 Debian 软件源。等待 `studio-subtitles:1.8.2-arm64` 镜像生成，检查临时容器输出 `Subtitle runtime ready linux arm64` 后正常退出。构建包括模型加载、人声检测、中文字体和视频编码测试。此项目不挂载生产数据。
+3. 将 `app-subtitles.zip` 解压为 `docker/studio4317/studio/app-subtitles`，确认这一层直接包含 `server.js`、`node_modules` 和 `dist`。保留旧版 `studio/app` 及其中的两个凭据文件。日后升级请用新的版本目录或先备份当前版本。
+4. 暂停编辑和上传。核对数据库卷、媒体卷分别为 `studio4317_pgdata`、`studio4317_files`。正常停止整个 `studio4317` 项目。在共享文件夹 `docker` 下用一个新的同级目录创建独立备份项目，导入 `backup.yaml`。它会在确认 PostgreSQL 17 干净关闭后，以只读方式挂载原卷，备份 Compose、应用、初始化目录、数据库和媒体，逐一比对 tar 内容并校验 SHA-256。只在日志出现 `STUDIO BACKUP VERIFIED` 且 `snapshots/studio4317-…/COMPLETE` 存在时继续。若失败，先启动原项目。备份包含凭据，限制访问并另存一份。下文的 pg_dump 流程可用于额外的逻辑备份。
+5. 在**原有项目**的 Compose 配置中核对并应用新版 `docker-compose.yaml`，保留原来的项目名、端口、网络和命名卷。它以只读方式挂载新应用目录，并单独读取旧应用目录里的数据库密码和登录校验值。`STUDIO_EXISTING=1` 会在缺少原安装记录时中止启动。启动时自动建表，无需重新导入素材。重新登录网页并刷新插件。
+6. 验收片段选择、字幕、播放和下载。可在项目目录执行 `docker compose -p studio4317 exec -T studio node verify-episode.mjs 21 '龙归大海，虎出牢笼' --export`。选择没有后台任务的时段，脚本以只读方式查询并在临时目录识别、合并、烧录和检查时间码，随后清理临时文件。连续命中剧本文字的条数仅用于定位需要人工复核的片段。此命令不写入正式字幕。
+
+**回退应用**时停止新版，恢复升级前的 Compose 配置并启动原项目。新增表可保留，原程序和旧数据仍在。物理备份恢复需在隔离的空目录和新卷中进行，先在快照目录执行 `sha256sum -c SHA256SUMS`。将 `postgres17.tar` 和 `files.tar` 分别解压到空的数据库卷和媒体卷，保留归属和权限，用同版本 PostgreSQL 17 验证。应用和配置在 `application.tar`。不要把备份解压覆盖运行中的数据库。
 
 ## 从 Windows 发布网页
 
@@ -27,7 +40,7 @@ npm run deploy:nas -- 你的账号@192.168.5.106 --sudo --check
 npm run deploy:nas -- 你的账号@192.168.5.106 --sudo
 ```
 
-脚本构建当前工作区的 NAS 页面，校验上传包，按 Compose 标签找到 `studio4317` 的 `studio` 容器。它先复制新增资源，把原入口备份到 `studio/web-backups`，再切换 `studio/app/dist/index.html`。应用持续运行，旧资源保留在 `dist/assets`。发布检查失败时自动恢复原入口。发布成功后刷新片场，登录检查视频状态筛选和上传进度。
+脚本构建当前工作区的 NAS 页面，校验上传包，按 Compose 标签找到 `studio4317` 的 `studio` 容器。它先复制新增资源，把原入口备份到 `studio/web-backups`，再切换当前应用目录下的 `dist/index.html`。应用持续运行，旧资源保留在 `dist/assets`。发布检查失败时自动恢复原入口。发布成功后刷新片场，登录检查视频状态筛选和上传进度。
 
 需要手动回退时，用发布输出中的回退编号替换下面的示例编号。回退也会备份当前入口。
 
@@ -44,7 +57,7 @@ npm run deploy:nas -- 你的账号@192.168.5.106 --sudo --rollback 20261226-1530
 | 位置 | 用途 |
 | --- | --- |
 | `docker-compose.yaml` | 绿联项目配置。升级前以项目页面实际生效的配置为准 |
-| `studio/app/` → `/studio/app` | 应用代码、网页构建产物、运行依赖和凭据，容器只读挂载 |
+| `studio/app-subtitles/` → `/studio/app` | 智能字幕版的应用、网页和依赖。旧版 `studio/app/` 保留原程序和凭据 |
 | `studio/initial/` → `/studio/initial` | 首次部署时的数据库快照和素材。程序检查到 `nas_install` 已有记录后会跳过导入 |
 | `db` 的 `/var/lib/postgresql/data` | PostgreSQL 17 数据卷，保存剧本、分镜、素材关联和即梦记录 |
 | `studio` 的 `/data/media` | 媒体数据卷中的目录，保存上传的图片、视频等文件 |
@@ -85,18 +98,18 @@ du -sh "$backup/studio.dump" "$backup/media"
 
 ## 更新 NAS 应用
 
-1. **准备新版。** 从 `drama/` 复制 `api.js`、`captions.js`、`cuts.js`、`jimeng.js`、`references.js`、`render.js` 和 `schema.sql` 到应用目录，再从 `drama/nas/ugreenlink/` 复制 `server.js`、`database.js`、`login.html`、`package.json` 和 `package-lock.json` 到同一层。从 `drama/` 运行 `npm run build:nas`，将生成的 `dist-nas/` 作为应用目录的 `dist/`。在 Linux ARM64 环境的应用目录运行 `npm ci --omit=dev` 安装生产依赖。
+1. **准备新版。** 从 `drama/` 运行 `npm run bundle:nas`，使用独立生成的应用包。按上方升级步骤检查运行镜像和原凭据挂载。
 2. **备份并停止写入。** 完成上节备份，确认 `studio` 已停止。保留旧版 `studio/app` 作为回退副本。数据库可以继续运行。
-3. **替换程序。** 在 NAS 文件管理里，把新版应用先解压到独立目录，核对 `server.js`、`database.js`、`schema.sql`、`login.html`、`dist/index.html` 和 `node_modules/`。将旧版的 `db-password`、`login.sha256` 原样带入新版，再把新版放到原来的 `studio/app` 路径。只修单个文件时可仅替换该文件。
+3. **替换程序。** 在 NAS 文件管理里，把新版应用先解压到独立目录，核对 `server.js`、`database.js`、`schema.sql`、`login.html`、`dist/index.html` 和 `node_modules/`。保留原来的凭据文件和回退目录，只调整 `/studio/app` 对应的宿主机程序路径。
 4. **启动或重新部署。** 只改程序时启动 `studio` 容器。若更改了 Compose，到「Docker → 项目 → studio4317 → Compose 配置」编辑并重新部署。保持原项目名和数据卷。当前配置使用本地镜像，更新镜像时先导入匹配的 ARM64 标签。PostgreSQL 跨大版本升级需要单独迁移数据库。
 5. **检查启动日志。** 确认 `db` 健康、`studio` 已启动。已有项目升级时如果日志再次出现「导入完成」，先停止编辑并核对卷映射。启动过程会执行 `schema.sql`，涉及数据库结构变化时还要按新版说明执行迁移。
 
-**注意目录层级。** 当前项目配置中的相对路径为 `./studio/app`、`./studio/initial` 和 `./studio/app/db-password`。压缩包内的 `compose.yaml` 按直接在解压目录部署编写，路径少一层 `studio/`。保留绿联项目中实际生效的路径。
+**注意目录层级。** 智能字幕版从 `./studio/app-subtitles` 加载程序，仍从 `./studio/app` 读取 `db-password` 和 `login.sha256`。保留这两个目录和 `./studio/initial`。将生成的 `docker-compose.yaml` 应用在项目根目录，不要把它放在应用包内。
 
 ## 电脑端数据和插件
 
 - **回传电脑上的修改。** 先比较剧本、集号、片段和素材版本。少量变动在 NAS 网页补录或上传。批量迁移需要同时导出数据库记录和关联文件，先在测试库检查编号冲突和素材引用，再合并到 NAS。当前版本没有自动增量合并功能。替换 `initial/data.json`、直接复制 Windows 的 `drama/.data/postgres` 或只拷贝媒体都不能完成增量更新。
-- **成片处理。** 合并视频、转写、校对和导出仍在 Windows 版完成。开工前核对本机的片段和视频版本。片段视频可上传到 NAS 对应片段，整集导出文件可另存到 NAS 共享目录。
+- **成片处理。** 在 NAS 的「视频预览」里使用「智能字幕」和「导出成片」，可关闭电脑等待完成。「成片」页的多版本工作流和在线校对仍在 Windows 版。
 - **升级扩展。** 将 NAS 版扩展更新到电脑固定目录 `D:\NAS4317\extension`，确认这一层能看到 `manifest.json`。在 `chrome://extensions` 重新加载带 **NAS** 的即梦素材扩展，保持本机旧版停用。仓库里的 `drama/jimeng-extension` 默认连接本机，发布前要保留 NAS 地址和登录会话适配。
 - **打开片场。** 在即梦侧栏顶部点击「打开片场」。首次使用或会话过期时，在弹窗内登录。登录成功后侧栏自动读取片段，关闭弹窗后自动刷新。再次点击会唤回已打开的弹窗。编辑后请先保存，再关闭弹窗，无需单独打开或保留片场标签页。若 NAS 的 IP 改变，需同步调整 Compose 中的地址和端口绑定，以及扩展清单与脚本中的服务地址。
 

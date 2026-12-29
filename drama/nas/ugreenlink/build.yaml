@@ -1,0 +1,11 @@
+# Independent build and smoke test, without access to the studio or its volumes.
+services:
+  runtime:
+    build:
+      context: .
+    platform: linux/arm64
+    image: studio-subtitles:1.8.2-arm64
+    pull_policy: build
+    network_mode: none
+    restart: "no"
+    command: ["node", "-e", "console.log('Subtitle runtime ready',process.platform,process.arch)"]

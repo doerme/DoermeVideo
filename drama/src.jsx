@@ -209,6 +209,7 @@ function App() {
     currentEpisode.current?.scrollIntoView({block:'nearest',inline:'nearest'})
   },[episodeId,data?.episodes])
   const cutDirty=useRef(false)
+  const subtitleDirty=useRef(false)
   function notify(text) {
     clearTimeout(timer.current)
     setNotice(text)
@@ -312,7 +313,10 @@ function App() {
     return filter==='全部'||c.status===filter
   }
   const filtered=clips.filter(c=>matchesStatus(c)&&[c.title,c.prompt,c.dialogue].some(t=>t.toLowerCase().includes(query.trim().toLowerCase())))
-  const close=()=>setModal(null)
+  const close=()=>{
+    if(modal?.type==='playback'&&subtitleDirty.current&&!confirm('放弃未保存的字幕修改？'))return
+    setModal(null)
+  }
   function navigate(view, id=episodeId) {
     if (page==='成片'&&view!=='成片'&&cutDirty.current&&!confirm('放弃未保存的字幕修改？')) return false
     setPage(view)
@@ -538,7 +542,7 @@ function App() {
             <Button icon={Pencil} onClick={()=>edit('episodes',{...episode,detected:generationAspect(null,clips)})}>编辑剧集</Button>
           </div>
           <div className="tabs">
-            {nav('片段列表',Clapperboard,'片段')}{nav('剧集资产',FolderOpen)}{nas?<span className="local">成片处理请用 Windows 版</span>:nav('成片',Film)}
+            {nav('片段列表',Clapperboard,'片段')}{nav('剧集资产',FolderOpen)}{!nas&&nav('成片',Film)}
             <Button title="删除剧集" icon={Trash2} onClick={()=>remove('episodes',episode)}/>
           </div>
           {page==='成片'?<EpisodeCuts key={episode.id} episode={episode} clips={clips} videos={data.videos} request={request} notify={notify} dirty={cutDirty}/>:page==='剧集资产'?<>
@@ -572,7 +576,8 @@ function App() {
     </main>
     {clip&&clipEditor()}
     {modal?.type==='playback'?<Modal wide title={'视频预览 · 第 '+pad(episode.number)+' 集　'+episode.title} close={close}>
-      <EpisodePreview queue={modal.queue} fileUrl={fileUrl} clock={clock} notify={notify}/>
+      <EpisodePreview queue={modal.queue} fileUrl={fileUrl} clock={clock} notify={notify}
+        episode={episode} request={request} dirty={subtitleDirty}/>
     </Modal>:modal&&<Modal title={modal.type==='jimeng'?'连接即梦扩展':modal.type==='edit'?(modal.item.id?'编辑':'新增')+types[modal.table]:modal.type==='picker'?'选择素材':modal.type==='stop'?'关闭系统':'删除'+types[modal.table]} close={close}>
       {modal.type==='jimeng'&&<>
         <p>在 Chrome 或 Edge 打开扩展管理页，开启开发者模式，选择「加载已解压的扩展程序」，选中 DoermeVideo 的 {nas?'NAS 专用扩展':'drama/jimeng-extension'} 文件夹。</p>

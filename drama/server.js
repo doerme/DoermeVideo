@@ -6,6 +6,7 @@ import { startDatabase, media } from './database.js'
 import { seed } from './seed.js'
 import { api } from './api.js'
 import { mountCuts } from './cuts.js'
+import { mountSubtitles } from './subtitles.js'
 
 const port = Number(process.env.DRAMA_PORT || 4317)
 const host = '127.0.0.1:' + port
@@ -52,6 +53,7 @@ try {
   database = await startDatabase()
   await seed(database.pool)
   await mountCuts(app, database.pool)
+  await mountSubtitles(app, database.pool)
   app.use('/api', api(database.pool))
   app.post('/api/stop', (req,res) => {
     if (app.locals.cutJobs) return res.status(409).json({error:'请等待成片处理完成，再关闭系统。'})
