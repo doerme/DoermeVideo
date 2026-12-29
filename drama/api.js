@@ -1,19 +1,12 @@
 import { Router } from 'express'
 import multer from 'multer'
 import { randomUUID } from 'node:crypto'
-import { extname, join } from 'node:path'
-import { unlink } from 'node:fs/promises'
-import { media, transaction } from './database.js'
+import { basename, extname, join } from 'node:path'
+import { unlink, readFile, rename } from 'node:fs/promises'
+import { home, media, transaction } from './database.js'
 import { jimeng } from './jimeng.js'
+import { fields, check, imageInfo, planChanges, revision } from './changes.js'
 
-const fields = {
-  scripts: ['name', 'summary', 'body'],
-  episodes: ['number', 'title', 'summary', 'generation_aspect'],
-  clips: ['title', 'seconds', 'prompt', 'dialogue', 'sound', 'reference', 'status'],
-  shots: ['seconds', 'description', 'framing', 'movement'],
-  assets: ['kind', 'name', 'description'],
-  versions: ['name']
-}
 const parents = { episodes:'script_id', clips:'episode_id', shots:'clip_id', assets:'script_id', versions:'asset_id' }
 const tables = [...Object.keys(fields), 'episode_assets', 'clip_assets', 'videos']
 const filters = {
@@ -51,8 +44,8 @@ async function state(db, script) {
   return result
 }
 
-async function save(db, table, id, body, file, discarded) {
-  const columns = fields[table].filter(key=>key!=='generation_aspect' || Object.hasOwn(body,key))
+async function save(db, table, id, body, file, discarded, partial=false) {
+  const columns = fields[table].filter(key=>(!partial && key!=='generation_aspect') || Object.hasOwn(body,key))
   if (!id && parents[table]) columns.push(parents[table])
   if (table === 'versions' && file) {
     columns.push('file')
@@ -174,13 +167,112 @@ async function move(db, table, id, direction) {
   ensure(changed.rowCount === 2, '已到列表边界。')
 }
 
+// Only this endpoint accepts multiple files. Stage outside /media until the
+// entire plan has passed validation. File names exposed by /media are UUIDs.
+const incoming = multer({
+  dest:join(home,'changes-incoming'),
+  limits:{files:24,fileSize:16*1024**2,fields:1,fieldSize:8*1024**2,parts:26}
+}).array('files',24)
+
+async function mergeClips(db,merges) {
+  for(const {into,from} of merges) {
+    const {rows:[c]}=await db.query('SELECT * FROM clips WHERE id=$1',[from])
+    const busy=await db.query(`SELECT 1 FROM episode_cuts WHERE episode_id=$1
+      UNION ALL SELECT 1 FROM episode_subtitles WHERE episode_id=$1
+      UNION ALL SELECT 1 FROM videos WHERE clip_id IN ($2,$3)`,[c.episode_id,into,from])
+    check(!busy.rowCount,'存在成片、字幕记录或关联视频，无法合并。',409)
+    await db.query(`UPDATE shots SET clip_id=$1,position=position+
+      (SELECT coalesce(max(position),0) FROM shots WHERE clip_id=$1) WHERE clip_id=$2`,[into,from])
+    const removed=await db.query(`DELETE FROM clips WHERE id=$1
+      AND NOT EXISTS(SELECT 1 FROM shots WHERE clip_id=$1)
+      AND NOT EXISTS(SELECT 1 FROM videos WHERE clip_id=$1)`,[from])
+    check(removed.rowCount===1,'合并时片段已有变化。',409)
+    await db.query('UPDATE clips SET position=position-1 WHERE episode_id=$1 AND position>$2',[c.episode_id,c.position])
+  }
+}
+
+async function applyChanges(pool,req) {
+  const files=new Map(), created=[]
+  let committing=false
+  try {
+    let spec=req.body
+    if(req.is('multipart/form-data')) {
+      try { spec=JSON.parse(req.body.manifest) } catch { throw Error('缺少有效的 manifest。') }
+    }
+    const script=Number(req.params.script)
+    check(Number.isSafeInteger(script) && script>0 && spec?.script===script,'剧本编号不匹配。')
+    check(typeof spec.revision==='string' && spec.revision,'请先读取当前剧本的 revision。',428)
+    for(const f of req.files||[]) {
+      const {ext,digest}=imageInfo(await readFile(f.path))
+      const key=basename(f.originalname,extname(f.originalname))
+      check(!files.has(key),'图片代号重复。')
+      files.set(key,{...f,ext,digest})
+    }
+    return await transaction(pool,async db=>{
+      const data=await state(db,script)
+      const {edits,uploads,associations,merges}=planChanges(data,spec)
+      const ids=new Map()
+      let added=0
+      for(const img of uploads) {
+        const {existing,key,asset,kind,name,version,description,digest}=img
+        const file=files.get(key)
+        if(file) check(file.digest===digest,'图片校验失败 '+key)
+        files.delete(key)
+        if(existing?.file) {
+          check(basename(existing.file)===existing.file,'图片文件名无效。')
+          const info=imageInfo(await readFile(join(media,existing.file)))
+          check(info.digest===digest,'该版本已有其他图片，请改用新版本名。',409)
+          ids.set(key,existing.id)
+          continue
+        }
+        check(file,'缺少图片 '+key)
+        const filename=randomUUID()+'.'+file.ext
+        const dest=join(media,filename)
+        await rename(file.path,dest)
+        created.push(dest)
+        added++
+        let id
+        if(!asset) {
+          const assetId=await save(db,'assets',0,{script_id:script,kind,name,description,version},{filename},[])
+          id=(await db.query('SELECT id FROM versions WHERE asset_id=$1',[assetId])).rows[0].id
+        } else {
+          id=await save(db,'versions',existing?.id||0,{asset_id:asset.id,name:version},{filename},[])
+        }
+        ids.set(key,id)
+      }
+      check(!files.size,'收到未在清单中声明的图片。')
+      for(const {table,id,set} of edits) await save(db,table,id,set,null,[],true)
+      for(const {table,id,versions} of associations) {
+        await associate(db,table,id,versions.map(v=>ids.get(v)??v))
+      }
+      await mergeClips(db,merges)
+      const result={updates:edits.length,images:added,versions:Object.fromEntries(ids),
+        links:associations.length,merges:merges.length,revision:revision(await state(db,script),script)}
+      // On a lost COMMIT acknowledgement, never unlink a potentially committed image.
+      committing=true
+      return result
+    })
+  } finally {
+    const cleanup=(req.files||[]).map(f=>f.path)
+    if(!committing) cleanup.push(...created)
+    for(const path of cleanup) {
+      await unlink(path).catch(e=>{if(e.code!=='ENOENT')console.error(e)})
+    }
+  }
+}
+
 export function api(pool) {
   const router = Router()
   router.use('/jimeng', jimeng(pool))
   router.get('/state', async (req, res) => {
     const script = Number(req.query.script || 0)
     ensure(Number.isSafeInteger(script), '剧本编号错误。')
-    res.json(await transaction(pool, db => state(db, script)))
+    const data=await transaction(pool, db => state(db, script))
+    if(script) data.revision=revision(data,script)
+    res.json(data)
+  })
+  router.post('/scripts/:script/changes',incoming,async(req,res)=>{
+    res.json(await applyChanges(pool,req))
   })
   router.post('/:table/:id', upload.single('file'), async (req, res) => {
     const {table} = req.params
@@ -224,7 +316,10 @@ export function api(pool) {
       '23514':'请检查必填项和数值。','23503':'关联的条目不存在，请刷新。',
       'LIMIT_FILE_SIZE':'文件不能超过 1 GB。'
     }
-    res.status(400).json({error:messages[error.code] || error.message})
+    const batch=req.route?.path==='/scripts/:script/changes'
+    if(batch && error instanceof multer.MulterError) return res.status(400).json({error:'上传格式错误，最多 24 张图，每张不超过 16 MB。'})
+    const status=[409,428].includes(error.status)?error.status:400
+    res.status(status).json({error:messages[error.code] || (batch && error.code?'无法保存修改，请检查输入和服务端日志。':error.message)})
   })
   return router
 }

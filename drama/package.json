@@ -9,6 +9,7 @@
     "bundle:nas": "node nas/bundle.mjs",
     "extension:nas": "node nas/extension.mjs",
     "deploy:nas": "node nas/deploy.mjs",
+    "edit:nas": "node nas/edit.mjs",
     "start": "node server.js"
   },
   "dependencies": {

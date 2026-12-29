@@ -50,7 +50,7 @@ try{
   pack('runtime','studio-runtime-182')
 
   // Build only from the allowlist. Never copy the live credentials, .data or a Windows node_modules.
-  for(const file of ['api.js','captions.js','cuts.js','jimeng.js','jimengReturns.js','references.js','render.js',
+  for(const file of ['api.js','changes.js','captions.js','cuts.js','jimeng.js','jimengReturns.js','references.js','render.js',
     'subtitles.js','subtitleText.js','schema.sql'])cpSync(file,join(app,file))
   for(const file of ['server.js','database.js','verify-episode.mjs','login.html','package.json','package-lock.json']){
     cpSync(join('nas/ugreenlink',file),join(app,file))
