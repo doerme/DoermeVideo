@@ -46,7 +46,7 @@ async function openStudio() {
 }
 
 function refreshCatalog() {
-  if (pending) refreshQueued = true
+  if (pending || hasQueue()) refreshQueued = true
   else load()
 }
 studioButton.onclick = openStudio
@@ -71,7 +71,9 @@ function status(message,state='') {
 }
 function lock(value) {
   pending=value
-  if (!pending && refreshQueued) {
+  renderQueue()
+  value=!!(value || hasQueue())
+  if (!value && refreshQueued) {
     refreshQueued=false
     queueMicrotask(load)
   }
@@ -96,7 +98,8 @@ function choose(clip) {
     byId('preview').textContent=clip.preview
     status(clip.issue || '开启「0积分畅用」且报价为 0 时，插入完成后自动发送。',clip.issue?'error':'')
   } else status(!scripts.length?'片场暂无剧本。':!episode.value?'该剧本暂无剧集。':'本集暂无片段。')
-  insert.disabled=pending || !clip || !!clip.issue
+  insert.disabled=pending || hasQueue() || !clip || !!clip.issue
+  renderQueue()
   if (script.value) chrome.storage.local.set({selection:{script:+script.value,episode:+episode.value,clip:clip?.id}})
 }
 const episodes = ()=>scripts.find(s=>s.id===Number(script.value))?.episodes || []
@@ -148,7 +151,7 @@ async function activeTab() {
   return tab
 }
 async function insertSelected() {
-  if (pending || !selected || selected.issue) return
+  if (pending || hasQueue() || !selected || selected.issue) return
   lock(true)
   status('正在准备素材，请保持当前即梦页面打开…')
   try {
@@ -169,4 +172,68 @@ script.onchange=()=>renderEpisodes()
 episode.onchange=()=>renderClips()
 refresh.onclick=load
 insert.onclick=insertSelected
+
+
+const startQueue=byId('startQueue')
+const toggleQueue=byId('toggleQueue')
+const stopQueue=byId('stopQueue')
+const queueProgress=byId('queueProgress')
+let queue
+const hasQueue=()=>queue && !['stopped','done'].includes(queue.phase)
+function renderQueue() {
+  const active=!!hasQueue()
+  const list=episodes().find(e=>e.id===Number(episode.value))?.clips || []
+  const remaining=selected?list.length-list.indexOf(selected):0
+  startQueue.textContent=remaining>0?'从此段连续生成（'+remaining+' 段）':'从此段连续生成'
+  startQueue.hidden=active
+  startQueue.disabled=pending || active || !selected || !!selected.issue
+  byId('queueActions').hidden=!active
+  queueProgress.hidden=!queue
+  byId('details').hidden=active || !selected
+  byId('status').hidden=active
+  insert.hidden=active
+  insert.style.display=active?'none':''
+  const row=queue?.rows[queue.index]
+  for (const button of clips.children) button.toggleAttribute('data-current',active && +button.value===row.id)
+  if (!queue) return
+  const mode=queue.paused?'已暂停':queue.phase==='done'?'已完成':queue.phase==='stopped'?'已停止':'连续生成中'
+  queueProgress.dataset.paused=String(!!queue.paused)
+  queueProgress.textContent=mode+' · 第 '+number(row.position)+' 段（'+(queue.index+1)+' / '+queue.rows.length+'）\n'+
+    row.title+'\n'+queue.message
+  toggleQueue.disabled=queue.detached || (queue.paused && queue.phase==='preparing')
+  toggleQueue.textContent=queue.paused ? queue.phase==='failed'?'手动重试此段':'继续' : '暂停'
+}
+function showQueue(value) {
+  const moved=queue?.index!==value?.index || queue?.run!==value?.run
+  queue=value
+  lock(pending)
+  if (moved && hasQueue()) clips.querySelector('[data-current]')?.scrollIntoView({block:'nearest'})
+}
+async function controlQueue(action) {
+  try {
+    const fields={type:'clipQueue',action,run:queue?.run}
+    if (action==='start') {
+      if (pending || hasQueue() || !selected || selected.issue) return
+      const rows=episodes().find(e=>e.id===Number(episode.value))?.clips || []
+      const start=rows.findIndex(row=>row.id===selected.id)
+      if (start<0) throw Error('请重新选择起始片段。')
+      fields.rows=rows.slice(start).map(({id,position,title,revision,issue})=>({id,position,title,revision,issue}))
+      const tab=await activeTab()
+      fields.tabId=tab.id
+      fields.url=tab.url
+    }
+    const result=await chrome.runtime.sendMessage(fields)
+    if (result?.error) throw Error(result.error)
+  } catch(error) {
+    if (hasQueue()) queueProgress.textContent+='\n'+error.message
+    else status(error.message,'error')
+  }
+}
+startQueue.onclick=()=>controlQueue('start')
+toggleQueue.onclick=()=>controlQueue(queue.paused?'resume':'pause')
+stopQueue.onclick=()=>controlQueue('stop')
+chrome.storage.onChanged.addListener((changes,area)=>{
+  if (area==='session' && changes.queue) showQueue(changes.queue.newValue)
+})
+chrome.storage.session.get('queue').then(data=>showQueue(data.queue))
 load()

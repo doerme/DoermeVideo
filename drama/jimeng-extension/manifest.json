@@ -1,15 +1,15 @@
 {
   "manifest_version": 3,
   "name": "DoermeVideo · 即梦素材",
-  "version": "1.4.1",
-  "description": "在侧边栏选择片场片段，将提示词、素材引用、画幅和时长插入即梦草稿。",
-  "permissions": ["storage", "sidePanel"],
+  "version": "1.5.6",
+  "description": "在侧边栏选择片场片段，将提示词、素材引用、画幅和时长插入即梦草稿，支持从所选片段连续生成视频。",
+  "permissions": ["storage", "sidePanel", "alarms"],
   "action": {"default_title": "打开即梦片段面板"},
   "side_panel": {"default_path": "panel.html"},
   "host_permissions": ["http://127.0.0.1/*", "https://jimeng.jianying.com/*"],
   "background": {"service_worker": "worker.js"},
   "content_scripts": [
     {"matches": ["http://127.0.0.1/*"], "js": ["local.js"], "run_at": "document_start"},
-    {"matches": ["https://jimeng.jianying.com/ai-tool/*"], "js": ["jimeng.js"], "run_at": "document_start"}
+    {"matches": ["https://jimeng.jianying.com/ai-tool/*"], "js": ["jimeng.js", "monitor.js"], "run_at": "document_start"}
   ]
 }

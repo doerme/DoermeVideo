@@ -1,7 +1,20 @@
 const local = 'http://127.0.0.1:4317'
 if (location.origin === local) {
   const notify = data => window.postMessage({source:'jimeng-extension',...data},local)
-  chrome.runtime.onMessage.addListener(notify)
+  chrome.runtime.onMessage.addListener((message,sender,respond)=>{
+    if (message.type!=='prepareRetry') return notify(message)
+    if (sender.id!==chrome.runtime.id || !Number.isSafeInteger(message.episodeId)) return
+    // A fresh manifest reflects repaired files and subjects saved since the last attempt.
+    fetch('/api/jimeng/prepare/episode/'+message.episodeId,{
+      method:'POST',headers:{'Content-Type':'application/json','X-Drama':'local'},
+      body:'{}',signal:AbortSignal.timeout(30000)
+    }).then(async response=>{
+      const task=await response.json().catch(()=>null)
+      if (!response.ok || !task?.token) throw Error(task?.error || '请确认本机片场已启动后重试。')
+      respond(task)
+    }).catch(error=>respond({error:error.message}))
+    return true
+  })
   window.addEventListener('message', async event => {
     if (event.origin !== local || event.source !== window || event.data?.source !== 'doerme') return
     const {type,episodeId} = event.data

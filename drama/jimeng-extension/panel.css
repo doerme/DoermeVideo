@@ -71,3 +71,15 @@ footer { border-top: 1px solid var(--line); padding-top: 13px }
 #insert { width: 100%; justify-content: center; gap: 6px; background: var(--accent); color: #102923; font-weight: 700; padding: 11px }
 #insert:enabled:hover { background: #a2eed4 }
 #insert:focus-visible { outline-color: #14362d; outline-offset: -4px }
+
+#queue { margin: 10px 0 }
+#queue button { padding: 9px 12px; font-weight: 600 }
+#startQueue { width: 100%; color: var(--accent); border-color: #417a6b; background: #1e3532 }
+#startQueue:enabled:hover { background: #294741 }
+#queueProgress { font-size: 13px; color: var(--accent); overflow-wrap: anywhere; white-space: pre-line }
+#queueProgress[data-paused=true] { color: #ffd49f }
+#queueActions:not([hidden]) { display: flex; gap: 8px; margin-top: 8px }
+#queueActions button { flex: 1 }
+#stopQueue { color: #ffb59f }
+#clips button[data-current] { box-shadow: inset 3px 0 var(--accent) }
+footer { max-height: 60dvh; overflow-y: auto }

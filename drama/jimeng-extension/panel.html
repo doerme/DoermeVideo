@@ -10,7 +10,7 @@
 <body>
   <header>
     <h1>片场片段</h1>
-    <button id="studio" title="打开本机片场" aria-haspopup="dialog">
+    <button id="studio" title="打开片场" aria-haspopup="dialog">
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M8 4l3 5m3-5 3 5"/></svg>
       打开片场
     </button>
@@ -29,6 +29,14 @@
       <p id="preview"></p>
     </section>
     <div id="status" role="status">正在连接本机片场…</div>
+    <section id="queue" aria-label="连续生成">
+      <button id="startQueue" disabled>从此段连续生成</button>
+      <div id="queueProgress" role="status" hidden></div>
+      <div id="queueActions" hidden>
+        <button id="toggleQueue">暂停</button>
+        <button id="stopQueue">停止</button>
+      </div>
+    </section>
     <button id="insert" disabled>
       <svg viewBox="0 0 24 24"><path d="M5 4v16M10 12h11m-5-5 5 5-5 5"/></svg>
       <span>插入当前即梦</span>

@@ -61,7 +61,35 @@ async function localMessage(message,tab) {
   return {}
 }
 
+async function retryUpload(tab,account) {
+  const name='tab'+tab.id
+  const key='retry'+tab.id
+  const data=await session.get(['upload',name,key])
+  const previous=data[key]
+  if (!previous) throw Error('重试任务已失效，请从片场重新发起上传。')
+  if (account && await hash(account)!==previous.account) throw Error('账号已切换，请切回原账号后重试。')
+  if (data.upload || data[name]) throw Error('已有任务正在处理，请等待完成后重试。')
+  const task=await chrome.tabs.sendMessage(previous.source,{type:'prepareRetry',episodeId:previous.episodeId}).catch(()=>null)
+  if (task?.error) throw Error(task.error)
+  let active=previous
+  let result={}
+  if (task) {
+    if (!/^[a-f0-9]{64}$/.test(task.token) || !(task.expires>Date.now())) throw Error('请刷新片场后重试。')
+    active={...previous,token:task.token,expires:task.expires}
+    result=await api(active,'open')
+  } else if (previous.expires<=Date.now()) {
+    throw Error('任务已过期，请从片场重新发起上传。')
+  }
+  // The source window can close while the original task is still usable.
+  const latest=await session.get(['upload',name,key])
+  if (latest.upload || latest[name] || latest[key]?.token!==previous.token) throw Error('任务已变化，请核对后重试。')
+  await session.set({upload:active,[name]:active})
+  await session.remove(key)
+  return result
+}
+
 async function pageMessage(message,tab) {
+  if (message.type==='retryUpload') return retryUpload(tab,message.account)
   const {type,id} = message
   const name = 'tab'+tab.id
   const data = await session.get(['upload','copy',name])
@@ -85,6 +113,7 @@ async function pageMessage(message,tab) {
     return result
   }
   if (type === 'progress' && upload) {
+    if (message.progress.done && message.retryable && job) await session.set({['retry'+tab.id]:job})
     await report(upload,message.progress)
     return {}
   }
@@ -98,7 +127,7 @@ async function pageMessage(message,tab) {
 }
 
 chrome.runtime.onMessage.addListener((message,sender,respond)=>{
-  if (!sender.tab || sender.frameId !== 0) return
+  if (message.type==='clipQueue' || !sender.tab || sender.frameId !== 0) return
   const origin = new URL(sender.url).origin
   const handler = origin === local ? localMessage : origin === jimeng ? pageMessage : null
   if (!handler) return
@@ -106,8 +135,10 @@ chrome.runtime.onMessage.addListener((message,sender,respond)=>{
   return true
 })
 
+importScripts('queue.js')
+
 chrome.tabs.onRemoved.addListener(async id=>{
   const {upload} = await session.get('upload')
   if (upload?.tabId === id) await report(upload,{done:true,message:'即梦页已关闭，上传未完成。请核对已保存的主体后重试。'})
-  await session.remove('tab'+id)
+  await session.remove(['tab'+id,'retry'+id])
 })
