@@ -123,7 +123,8 @@ async function pageMessage(message,tab) {
     return {}
   }
   if (!job || job.expires < Date.now()) throw Error('任务已过期。')
-  if (type === 'image' || (upload && ['reserve','saved'].includes(type))) return api(job,type,id)
+  // Only the explicit episode upload may fetch images or record new subjects.
+  if (upload && upload.token===job.token && ['image','reserve','saved'].includes(type)) return api(job,type,id)
   throw Error('未知请求。')
 }
 

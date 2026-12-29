@@ -429,6 +429,7 @@ async function scanSubjects(name,category,guard) {
   const end=Date.now()+10000
   let moves=0, furthest=-1, stalled=0
   let lastPage='', lastChange=Date.now(), retried=false
+  let started=false
   while (true) {
     guard?.assert()
     // The popup can replace its listbox or temporarily show a single empty option.
@@ -454,10 +455,23 @@ async function scanSubjects(name,category,guard) {
       continue
     }
     if (Date.now()>=end) return {timeout:true}
+    // Reopening the menu can restore the previous subject's scroll position.
+    // Start at the top before concluding that a virtualized entry is missing.
+    if (!started) {
+      started=true
+      if (list.scrollTop>2) {
+        list.scrollBy({top:-list.scrollTop,behavior:'instant'})
+        await sleep(150)
+        continue
+      }
+    }
     const rows=find('[role="option"]',list)
     const last=rows.at(-1)
-    if (!last || !caption(last) || list.matches('[aria-busy="true"]') ||
-        find('[role="progressbar"],[aria-busy="true"],.lv-spin-loading',list).length) {
+    const loading=list.matches('[aria-busy="true"]') ||
+      find('[role="progressbar"],[aria-busy="true"],.lv-spin-loading',list).length
+    if (!loading && !last && /暂无主体|暂无相关主体|未找到相关主体/.test(list.innerText) &&
+        Date.now()-lastChange>=1800) return {count:0}
+    if (!last || !caption(last) || loading) {
       await sleep(150)
       continue
     }
@@ -491,7 +505,7 @@ async function scanSubjects(name,category,guard) {
 
 async function loadSubject(item,guard) {
   const name=item.remoteName
-  const first=await wait(subjectList,'「'+name+'」的 @ 主体菜单未加载，请重试。',4000)
+  const first=await wait(subjectList,'「'+name+'」的 @ 主体菜单未加载，请核对账号和主体库。若尚未入库，请先在片场「剧集资产」中上传。',4000)
   const tabs=subjectTabs(first)
   const selected=tabs.find(tab=>tab.getAttribute('aria-pressed')==='true')
   const initial=selected ? caption(selected) : '全部'
@@ -523,9 +537,11 @@ async function loadSubject(item,guard) {
     const status=result.stuck ? '滚动未生效' : result.timeout ? '加载超时' : result.count+' 项'
     attempts.push(category+' '+status)
   }
-  if (item.state==='saved' || incomplete || !subjectList())
+  if (incomplete || !attempts.length || !subjectList())
     throw Error('未能引用「'+name+'」（'+attempts.join('，')+'）。请检查 @ 菜单中该主体的加载情况。')
-  return null
+  if (item.state==='saved' || item.state==='pending')
+    throw Error('「'+name+'」已有上传记录，但 @ 菜单未找到。请核对当前账号和主体库，确认已入库后重试。')
+  throw Error('未找到主体「'+name+'」。请先在片场「剧集资产」中点击「一键上传到即梦」完成入库，再清空未完成的草稿和顶部素材后重试。')
 }
 
 function referenceButton({editor,box}) {
@@ -571,7 +587,6 @@ async function openMenu(field,name,guard) {
       }
     }
     if (await waitForMenu(attempt ? 4000 : 2200)) {
-      if (/^图片\d+$/.test(name)) await wait(()=>option(name).length,'未匹配素材',1600).catch(()=>false)
       guard?.assert()
       return true
     }
@@ -611,8 +626,13 @@ function confirmReference(editor,name,guard) {
     check()
   })
 }
-async function choose(field,name,row,guard) {
-  if (!row) return false
+// Clip insertion only selects existing subjects. A local upload record is
+// useful for diagnostics, but never determines whether to search the menu.
+async function addReference(field,item,guard) {
+  const name=item.remoteName
+  if (!await openMenu(field,name,guard))
+    throw Error('「'+name+'」的 @ 菜单多次未响应，请切回即梦页面并核对草稿。')
+  const row=await loadSubject(item,guard)
   const {editor}=field
   guard?.assert()
   row.click()
@@ -623,33 +643,6 @@ async function choose(field,name,row,guard) {
     return !subjectList() && !menuExpanded(field)
   },'已引用「'+name+'」，但上一次 @ 菜单未收起。请核对草稿。',4000)
   await sleep(350)
-  return true
-}
-async function addReference(field,item,number,checkLibrary,guard) {
-  const {editor,box}=field
-  if (item.error) throw Error(item.error)
-  if (item.state==='saved' || checkLibrary) {
-    if (await openMenu(field,item.remoteName,guard)) {
-      const row=await loadSubject(item,guard)
-      guard?.assert()
-      if (await choose(field,item.remoteName,row,guard)) return item.remoteName
-      removeTrigger(editor)
-      editor.blur()
-      await sleep(200)
-    }
-    if (item.state==='saved')
-      throw Error('「'+item.label+'」的 @ 菜单多次未响应，请切回即梦页面并核对草稿。')
-  }
-  guard?.assert()
-  const name='图片'+number
-  const input=button('参考内容',box) || box.querySelector('[id*="reference-upload-"]')
-  if (!input) throw Error('找不到片段参考图入口。')
-  const file=await fileFor(item)
-  attach(file,box,input.parentElement)
-  await get(()=>find('button,[role="button"]',box).some(el=>caption(el).includes(name) || el.getAttribute('aria-label')?.includes(name)) ||
-    find('button,[role="button"]',box).filter(el=>caption(el).includes('移除 · 图片')).length>=number,'图片上传结果',60000)
-  if (!await openMenu(field,name,guard) || !await choose(field,name,uniqueOption(document,name),guard))
-    throw Error('未找到「'+item.label+'」的引用，请用输入框旁的 @ 选择「'+name+'」。')
   return name
 }
 const ratioControl=box=>find('button,[role="button"]',box).find(el=>/^\d+\s*[:：]\s*\d+\s*\d+[pPkK]\b/.test(caption(el)))
@@ -829,8 +822,12 @@ async function insertClip(field,{marker,text,panelTask,guard}) {
     const images=task.items.filter(item=>item.number)
     const limit=Number(box.innerText.match(/上传最多 (\d+) 个参考素材/)?.[1] || 9)
     if (images.length>Math.min(9,limit)) throw Error('本片段超出当前参考图数量限制。')
+    for (const item of images) {
+      if (item.error || !item.remoteName) throw Error('「'+item.label+'」'+(item.error || '缺少主体名称，请在片场核对图片。'))
+    }
+    if (new Set(images.map(item=>item.remoteName)).size!==images.length)
+      throw Error('片段中有重复的主体名称，请在片场核对素材关联。')
     const labels=[]
-    let uploads=0
     for (const item of task.items) {
       guard?.assert()
       notice('正在关联 '+item.label)
@@ -839,9 +836,8 @@ async function insertClip(field,{marker,text,panelTask,guard}) {
         insert(editor,item.label+'（无图）\n')
         continue
       }
-      const label=await addReference(field,item,uploads+1,!account,guard)
+      const label=await addReference(field,item,guard)
       guard?.assert()
-      if (label!==item.remoteName) uploads++
       labels.push(label)
       insert(editor,'（'+item.label+'）\n')
     }
@@ -864,7 +860,7 @@ async function insertClip(field,{marker,text,panelTask,guard}) {
     const result=panelTask && synced
       ? await sendIfFree(field,task.row,labels,url)
       : '请核对素材、画幅、时长和报价后手动生成。'
-    const summary='已关联 '+labels.length+' 张图片，补传 '+uploads+' 张。\n'+settings+'\n'+result
+    const summary='已引用 '+labels.length+' 个已有主体，未上传图片。\n'+settings+'\n'+result
     notice(summary)
     return {summary}
   } catch(error) {
