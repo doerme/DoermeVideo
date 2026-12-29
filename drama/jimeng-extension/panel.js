@@ -1,4 +1,3 @@
-const local = 'http://127.0.0.1:4317'
 const jimeng = 'https://jimeng.jianying.com'
 const byId = id=>document.getElementById(id)
 const script = byId('script')
@@ -57,10 +56,12 @@ chrome.windows.onRemoved.addListener(id=>{
 })
 
 async function request(path,body={}) {
+  const headers=await studioHeaders()
   const response = await fetch(local+'/api/jimeng/panel/'+path,{
     method:'POST', credentials:'omit', redirect:'error', signal:AbortSignal.timeout(30000),
-    headers:{'Content-Type':'application/json','X-Drama':'local'}, body:JSON.stringify(body)
-  }).catch(()=>{throw Error('连接不到本机片场，请启动 DoermeVideo 后点右上角刷新。')})
+    headers:{'Content-Type':'application/json',...headers}, body:JSON.stringify(body)
+  }).catch(()=>{throw Error('连接不到片场，请检查服务后点右上角刷新。')})
+  if(response.status===401) throw Error('登录已过期，请点「打开片场」重新登录。')
   const data = await response.json().catch(()=>null)
   if (!response.ok || !data) throw Error(data?.error || '请重启片场服务以加载新版接口。')
   return data
@@ -82,6 +83,7 @@ function lock(value) {
   episode.disabled=value || !episode.options.length
   clips.inert=value
   insert.disabled=value || !selected || !!selected.issue
+  byId('scanReturns').disabled=value || !episode.value
 }
 function options(select,rows,preferred,label) {
   select.replaceChildren(...rows.map(row=>new Option(label(row),row.id)))
@@ -171,7 +173,7 @@ async function insertSelected() {
 script.onchange=()=>renderEpisodes()
 episode.onchange=()=>renderClips()
 refresh.onclick=load
-insert.onclick=insertSelected
+insert.onclick=()=>exclusiveStudio(insertSelected).catch(error=>status(error.message,'error'))
 
 
 const startQueue=byId('startQueue')
@@ -233,6 +235,7 @@ startQueue.onclick=()=>controlQueue('start')
 toggleQueue.onclick=()=>controlQueue(queue.paused?'resume':'pause')
 stopQueue.onclick=()=>controlQueue('stop')
 chrome.storage.onChanged.addListener((changes,area)=>{
+  if(area==='session' && changes.panelKey?.newValue) refreshCatalog()
   if (area==='session' && changes.queue) showQueue(changes.queue.newValue)
 })
 chrome.storage.session.get('queue').then(data=>showQueue(data.queue))

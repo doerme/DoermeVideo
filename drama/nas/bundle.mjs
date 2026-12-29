@@ -50,7 +50,7 @@ try{
   pack('runtime','studio-runtime-182')
 
   // Build only from the allowlist. Never copy the live credentials, .data or a Windows node_modules.
-  for(const file of ['api.js','captions.js','cuts.js','jimeng.js','references.js','render.js',
+  for(const file of ['api.js','captions.js','cuts.js','jimeng.js','jimengReturns.js','references.js','render.js',
     'subtitles.js','subtitleText.js','schema.sql'])cpSync(file,join(app,file))
   for(const file of ['server.js','database.js','verify-episode.mjs','login.html','package.json','package-lock.json']){
     cpSync(join('nas/ugreenlink',file),join(app,file))
@@ -62,9 +62,13 @@ try{
   execFileSync(process.execPath,['--input-type=module','-e',
     "await import('./subtitles.js');await import('./api.js');await import('./database.js')"],{cwd:app,stdio:'inherit'})
   pack('app','app-subtitles')
+  cpSync(join(out,'app-subtitles.zip'),join(out,'app-returns-160.zip'))
   for(const name of ['build.yaml','backup.yaml','docker-compose.yaml']){
     cpSync(join('nas/ugreenlink',name),join(out,name))
   }
+  const compose=readFileSync(join(out,'docker-compose.yaml'),'utf8')
+  writeFileSync(join(out,'compose-returns-160.yaml'),compose.replace('./studio/app-subtitles:', './studio/app-returns-160:'))
+  execFileSync(process.execPath,['nas/extension.mjs'],{stdio:'inherit'})
 }finally{
   rmSync(stage,{recursive:true,force:true,maxRetries:3})
 }

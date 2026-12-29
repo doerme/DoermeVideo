@@ -1,4 +1,3 @@
-const local = 'http://127.0.0.1:4317'
 if (location.origin === local) {
   const notify = data => window.postMessage({source:'jimeng-extension',...data},local)
   chrome.runtime.onMessage.addListener((message,sender,respond)=>{
@@ -20,7 +19,14 @@ if (location.origin === local) {
     const {type,episodeId} = event.data
     if (!['ping','copy','upload'].includes(type)) return
     try {
-      const response = await chrome.runtime.sendMessage(event.data)
+      const message={...event.data}
+      delete message.panelKey
+      if (type==='ping' && isNas) {
+        const session=await fetch('/api/session',{method:'POST',redirect:'error',headers:{'X-Drama':'local'}})
+        if(!session.ok) throw Error('请登录 NAS 片场。')
+        message.panelKey=(await session.json()).panelKey
+      }
+      const response = await chrome.runtime.sendMessage(message)
       if (response?.error) throw Error(response.error)
       if (type === 'copy') notify({type:'copied'})
       if (type === 'ping') {

@@ -22,11 +22,12 @@ function pauseQueue(q,message) {
   return {...q,paused:true,message}
 }
 async function prepareClip(row) {
+  const headers=await studioHeaders()
   const response=await fetch(local+'/api/jimeng/panel/clip/'+row.id,{
     method:'POST',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(25000),
-    headers:{'Content-Type':'application/json','X-Drama':'local'},
+    headers:{'Content-Type':'application/json',...headers},
     body:JSON.stringify({revision:row.revision})
-  }).catch(()=>{throw Error('无法连接本机片场，请启动 DoermeVideo 后继续。')})
+  }).catch(()=>{throw Error('无法连接片场，请检查服务后继续。')})
   const task=await response.json().catch(()=>null)
   if (!response.ok || !task?.token) throw Error(task?.error || '无法读取片段，请检查片场素材。')
   return task
@@ -181,7 +182,8 @@ chrome.alarms.onAlarm.addListener(alarm=>{
 chrome.runtime.onMessage.addListener((m,sender,respond)=>{
   if (m.type!=='clipQueue') return
   let action
-  if (sender.url===chrome.runtime.getURL('panel.html')) action=queueControl(m)
+  if (sender.url===chrome.runtime.getURL('panel.html')) action=m.action==='start'
+    ? exclusiveStudio(()=>queueControl(m)) : queueControl(m)
   else if (sender.frameId===0 && sender.tab && new URL(sender.url).origin===jimeng) action=queueSignal(m,sender)
   else return
   action.then(value=>respond(value || {ok:true}),error=>respond({error:error.message}))

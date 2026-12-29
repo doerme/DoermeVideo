@@ -83,3 +83,27 @@ footer { border-top: 1px solid var(--line); padding-top: 13px }
 #stopQueue { color: #ffb59f }
 #clips button[data-current] { box-shadow: inset 3px 0 var(--accent) }
 footer { max-height: 60dvh; overflow-y: auto }
+[hidden] {display:none!important}
+#scanReturns {width:100%; padding:9px; font-weight:600}
+#returns {flex:1; min-height:0; display:flex; flex-direction:column; gap:10px}
+#returns button {padding:6px 9px; font-size:12px}
+#returnHeading {font-size:15px; color:#fff}
+#returnStatus {font-size:13px; line-height:1.65; white-space:pre-line; color:var(--accent)}
+#returnStatus[data-error=true], #returnList [data-tone=error] small {color:#ffb59f}
+#returnProgress {width:100%; height:6px; accent-color:var(--accent)}
+#returnAllRow {display:flex; gap:6px; cursor:pointer}
+#returns input {accent-color:var(--accent); width:16px; height:16px; flex-shrink:0; margin:0}
+#returnList {overflow:auto; flex:1; scrollbar-width:thin; min-height:60px}
+#returnList article {border-top:1px solid var(--line); padding:12px 0}
+#returnList article>div {display:flex; flex-wrap:wrap; align-items:center; gap:6px; font-size:13px}
+#returnList article button {margin-left:auto}
+#returnList small {color:var(--muted); overflow-wrap:anywhere; font-size:12px}
+#returnList [data-tone=ok] small {color:var(--accent)}
+#returnList [data-tone=warn] small {color:#ffd49f}
+#returnList p {font-size:12px; color:var(--muted); overflow-wrap:anywhere; margin:7px 0;
+  display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden}
+#returnList select {font-size:13px; padding:7px}
+#returnActions {display:flex; gap:8px}
+#returnActions button {padding:11px; font-weight:bold; font-size:14px}
+#returnGo {flex:1; background:var(--accent); color:#102923}
+#returnStop {color:#ffb59f}

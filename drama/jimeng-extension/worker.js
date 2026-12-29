@@ -1,4 +1,4 @@
-const local = 'http://127.0.0.1:4317'
+importScripts('studio.js')
 const jimeng = 'https://jimeng.jianying.com'
 const session = chrome.storage.session
 chrome.sidePanel?.setPanelBehavior({openPanelOnActionClick:true})
@@ -34,6 +34,7 @@ async function report(job,progress) {
 async function localMessage(message,tab) {
   const {type,task,episodeId} = message
   if (type === 'ping') {
+    if(isNas && /^[a-f0-9]{64}$/.test(message.panelKey)) await session.set({panelKey:message.panelKey})
     const data = await session.get(['progress','upload'])
     if (data.upload && data.upload.expires < Date.now()) {
       await report(data.upload,{done:true,message:'上传任务已过期，请重新操作。'})

@@ -81,6 +81,12 @@ CREATE TABLE IF NOT EXISTS videos (
   selected boolean NOT NULL DEFAULT false
 );
 CREATE UNIQUE INDEX IF NOT EXISTS selected_video ON videos(clip_id) WHERE selected;
+CREATE TABLE IF NOT EXISTS jimeng_video_returns (
+  source_key text PRIMARY KEY,
+  digest text NOT NULL,
+  video_id integer NOT NULL REFERENCES videos ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS jimeng_returns_video ON jimeng_video_returns(video_id);
 
 CREATE TABLE IF NOT EXISTS episode_cuts (
   id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

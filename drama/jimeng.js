@@ -5,6 +5,7 @@ import { basename, extname, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { media, transaction } from './database.js'
 import { generationAspect, references } from './references.js'
+import { mountReturns } from './jimengReturns.js'
 
 const digest = value => createHash('sha256').update(value).digest('hex')
 const key = () => randomBytes(32).toString('hex')
@@ -24,7 +25,7 @@ function revision(row, items) {
   return digest(JSON.stringify([row.id,row.episode_id,row.position,row.title,row.prompt,Number(row.seconds),row.aspect,assets]))
 }
 
-async function catalog(pool) {
+async function catalog(pool, episodeId) {
   const {rows} = await pool.query(`
     SELECT s.id AS script_id,s.name,e.id AS episode_id,e.number,e.title AS episode_title,e.generation_aspect,
            c.id,c.position,c.title,c.seconds,c.status,c.prompt,
@@ -34,7 +35,8 @@ async function catalog(pool) {
              JOIN episode_assets ea ON ea.version_id=v.id AND ea.episode_id=e.id WHERE ca.clip_id=c.id
            ),'[]') AS assets
     FROM scripts s LEFT JOIN episodes e ON e.script_id=s.id LEFT JOIN clips c ON c.episode_id=e.id
-    ORDER BY s.id,e.number,c.position`)
+    WHERE ($1::int IS NULL OR e.id=$1)
+    ORDER BY s.id,e.number,c.position`,[episodeId ?? null])
   const scripts = new Map()
   const episodes = new Map()
   for (const row of rows) {
@@ -53,6 +55,7 @@ async function catalog(pool) {
       const {id,position,title,seconds,status,prompt} = row
       const {items,count,issues} = references(row.assets,prompt)
       return {id,position,title,status,seconds:Number(seconds),aspect,count,preview:prompt.trim().slice(0,180),
+        ...(episodeId ? {prompt} : {}),
         issue:prompt.trim() ? issues[0] : '请先在片场填写提示词。', revision:revision({...row,aspect},items)}
     })
   }
@@ -93,6 +96,11 @@ export function jimeng(pool) {
   })
   router.post('/panel/catalog', async (req,res) => {
     res.json({scripts:await catalog(pool)})
+  })
+  mountReturns(router,pool,async (db,episodeId)=>{
+    const episode=(await catalog(db,episodeId))[0]?.episodes[0]
+    if (!episode) throw Error('剧集已删除，请刷新片场。')
+    return episode.clips
   })
   router.post(['/prepare/:type/:id','/panel/clip/:id'], async (req,res) => {
     const {type='clip',id} = req.params

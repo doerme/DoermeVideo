@@ -5,7 +5,10 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>即梦片段 · DoermeVideo</title>
   <link rel="stylesheet" href="panel.css">
+  <script defer src="studio.js"></script>
   <script defer src="panel.js"></script>
+  <script defer src="matches.js"></script>
+  <script defer src="returnsPanel.js"></script>
 </head>
 <body>
   <header>
@@ -20,8 +23,20 @@
   </header>
   <label>剧本<select id="script"></select></label>
   <label>剧集<select id="episode"></select></label>
-  <div class="heading">片段<span id="total"></span></div>
+  <div class="heading" id="clipHeading">片段<span id="total"></span></div>
   <div id="clips" role="group" aria-label="选择片段"></div>
+  <section id="returns" aria-label="回传视频" hidden>
+    <div class="heading"><strong id="returnHeading">回传视频</strong><button id="returnBack">返回片段</button></div>
+    <div id="returnStatus" role="status"></div>
+    <progress id="returnProgress" hidden></progress>
+    <label id="returnAllRow" hidden><input type="checkbox" id="returnAll">全选可回传的视频</label>
+    <div id="returnList"></div>
+    <div id="returnActions">
+      <button id="returnStop" hidden>停止</button>
+      <button id="returnRetry" hidden>重试失败项</button>
+      <button id="returnGo" disabled>确认回传</button>
+    </div>
+  </section>
   <footer>
     <section id="details" hidden>
       <strong id="title"></strong>
@@ -29,6 +44,7 @@
       <p id="preview"></p>
     </section>
     <div id="status" role="status">正在连接本机片场…</div>
+    <button id="scanReturns" hidden disabled>回传视频到片场</button>
     <section id="queue" aria-label="连续生成">
       <button id="startQueue" disabled>从此段连续生成</button>
       <div id="queueProgress" role="status" hidden></div>
