@@ -85,7 +85,7 @@ du -sh "$backup/studio.dump" "$backup/media"
 
 ## 更新 NAS 应用
 
-1. **准备新版。** 使用适配 Linux ARM64、外部 PostgreSQL 和 NAS 登录的应用包。若改了前端，要重新构建并包含 `dist/`。若改了依赖，带上适配 Linux ARM64 的生产依赖。仓库里的 Windows 启动脚本、内嵌数据库和 Windows 版 `node_modules` 不能直接搬到 NAS。
+1. **准备新版。** 从 `drama/` 复制 `api.js`、`captions.js`、`cuts.js`、`jimeng.js`、`references.js`、`render.js` 和 `schema.sql` 到应用目录，再从 `drama/nas/ugreenlink/` 复制 `server.js`、`database.js`、`login.html`、`package.json` 和 `package-lock.json` 到同一层。从 `drama/` 运行 `npm run build:nas`，将生成的 `dist-nas/` 作为应用目录的 `dist/`。在 Linux ARM64 环境的应用目录运行 `npm ci --omit=dev` 安装生产依赖。
 2. **备份并停止写入。** 完成上节备份，确认 `studio` 已停止。保留旧版 `studio/app` 作为回退副本。数据库可以继续运行。
 3. **替换程序。** 在 NAS 文件管理里，把新版应用先解压到独立目录，核对 `server.js`、`database.js`、`schema.sql`、`login.html`、`dist/index.html` 和 `node_modules/`。将旧版的 `db-password`、`login.sha256` 原样带入新版，再把新版放到原来的 `studio/app` 路径。只修单个文件时可仅替换该文件。
 4. **启动或重新部署。** 只改程序时启动 `studio` 容器。若更改了 Compose，到「Docker → 项目 → studio4317 → Compose 配置」编辑并重新部署。保持原项目名和数据卷。当前配置使用本地镜像，更新镜像时先导入匹配的 ARM64 标签。PostgreSQL 跨大版本升级需要单独迁移数据库。

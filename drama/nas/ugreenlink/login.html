@@ -1,0 +1,27 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="same-origin">
+<title>登录 · 片场</title>
+<style>*{box-sizing:border-box}body{margin:0;background:#f3f4f6;color:#18202b;font:15px system-ui;display:grid;place-items:center;min-height:100vh}form{background:white;border:1px solid #dddfe2;padding:32px;border-radius:18px;width:min(90%,380px)}h1{margin:0 0 24px;font-size:25px}input,button{padding:12px;border-radius:8px;width:100%;font:inherit;margin-top:10px;border:1px solid #c7cbd1}button{background:#202936;color:white;cursor:pointer}small{color:#626c79}p{color:#b83423}</style>
+<form method="post" action="/login"><h1>片场 · NAS</h1><label>访问密码<input name="password" type="password" autocomplete="current-password" required autofocus></label><p hidden>密码不正确，请重试。</p><button>登录</button><br><br><small>登录后，刷新即梦插件侧边栏即可读取片段。</small></form>
+<script>document.querySelector('p').hidden=!location.search.includes('failed')
+const form=document.querySelector('form')
+const error=document.querySelector('p')
+form.addEventListener('submit',async event=>{
+  event.preventDefault()
+  const button=form.querySelector('button')
+  if(button.disabled)return
+  button.disabled=true
+  error.hidden=true
+  try {
+    const reply=await fetch('/login',{method:'POST',credentials:'same-origin',mode:'same-origin',
+      body:new URLSearchParams(new FormData(form))})
+    if(!reply.ok)throw Error('登录请求失败，请从局域网地址重新打开片场。')
+    if(new URL(reply.url).searchParams.has('failed')) throw Error('密码不正确，请重试。')
+    location.replace('/')
+  }catch(e){
+    error.textContent=e.message
+    error.hidden=false
+    button.disabled=false
+  }
+})
+</script></html>
