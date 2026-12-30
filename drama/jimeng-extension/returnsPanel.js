@@ -15,7 +15,10 @@ if(isNas){
   function reviewSummary(){
     const {rows}=session
     const n=rows.filter(eligible).length,need=rows.filter(r=>!done(r)&&!r.clip).length
-    message(rows.length?'已确认去除 AI 生成水印 · 保留即梦品牌水印\n已匹配 '+n+' 条，待手选 '+need+' 条，已上传或跳过 '+(rows.length-n-need)+' 条。':'当前对话暂无成片。')
+    const saved=rows.filter(r=>r.saved).length,unknown=rows.filter(r=>!r.saved && r.state==='unknown').length
+    const skipped=rows.length-n-need-saved-unknown
+    message(rows.length?'已确认去除 AI 生成水印 · 保留即梦品牌水印\n已匹配 '+n+' 条，待手选 '+need+' 条，已上传 '+saved+' 条。'+
+      (unknown?'\n未识别到成片 '+unknown+' 条。':'')+(skipped?' 其他跳过 '+skipped+' 条。':''):'当前对话暂无成片。')
   }
   function update(){
     const {rows,working,blocked}=session
@@ -115,8 +118,8 @@ if(isNas){
         update()
         try{
           await s.check()
-          await s.ask('preview',{sourceKey:item.sourceKey})
-          message('已在原对话中播放 '+title+'。')
+          const playing=await s.ask('preview',{sourceKey:item.sourceKey})
+          message(playing?'已在原对话中播放 '+title+'。':'已定位 '+title+'，请在即梦页面点击播放。')
         }catch(error){if(session===s) message(error.message,true)}
         finally{if(session===s){s.working=false;update()}}
       }

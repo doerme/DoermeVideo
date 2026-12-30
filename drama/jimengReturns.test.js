@@ -19,7 +19,7 @@ test('回传按完整正文唯一匹配，保留含引用和无图版本，拒�
 
 // Isolated-world and main-world scripts share DOM events and a MessagePort,
 // but not JS variables. Only the official button is allowed to export bytes.
-function fixture(){
+function fixture({length=4,status=['','生成失败','生成中'],lazy=()=>false,cover=()=>false}={}){
   let time=0,open=false,menu=false,sub=false,connect,receive,disconnect,result,top=100
   const state={enabled:'true',uid:'11111111',saved:0,downloads:0,ordinary:0,events:[],opened:0}
   const location={origin:'https://jimeng.jianying.com',pathname:'/ai-tool/generate',href:'https://jimeng.jianying.com/ai-tool/generate?workspace=1'}
@@ -36,7 +36,7 @@ function fixture(){
   // The real dialog exposes an SVG role=button without HTMLElement.click().
   const close=element('关闭',{dispatchEvent(event){if(event.type==='click' && event.bubbles) open=false}})
   const dialog=element('AI生成水印设置',{querySelectorAll:s=>s.includes('switch')?[toggle]:[close,save]})
-  const view={...element(''),clientHeight:100,scrollHeight:400,get scrollTop(){return top},set scrollTop(v){top=Math.max(0,Math.min(300,v))}}
+  const view={...element(''),clientHeight:100,scrollHeight:length*100,get scrollTop(){return top},set scrollTop(v){top=Math.max(0,Math.min(this.scrollHeight-100,v))}}
   const handlers={}
   let control,card
   class Anchor extends EventTarget{
@@ -50,7 +50,8 @@ function fixture(){
     postMessage(data,origin,ports){trigger('message',{source:window,origin,data,ports})}
   }
   const bytes=Buffer.from('official-export')
-  const records=Array.from({length:4},(_,i)=>{
+  state.hovers=[]
+  const records=Array.from({length},(_,i)=>{
     const button=element('下载',{
       setAttribute(){control=this;card=record},removeAttribute(){control=null},
       closest:s=>s.includes('data-generated-record-key')?record:null,
@@ -67,15 +68,28 @@ function fixture(){
         a.click()
       }
     })
-    const box=element('',{contains:()=>true,querySelectorAll:()=>[button]})
-    const video=element('',{duration:9,closest:()=>box})
-    const body=element(i===1?'生成失败':i===2?'生成中':'重新编辑',{querySelector:()=>video})
+    let ready=Infinity
+    const box=element('',{contains:el=>el===button || el===video,querySelectorAll(){
+      if(cover(i)==='missing' || state.hideControl) return []
+      if(cover(i)==='ambiguous') return [button,element('下载')]
+      return [button]
+    },dispatchEvent(event){
+      if(event.type==='mouseover' && top===i*100 && ready===Infinity){
+        state.hovers.push(i)
+        ready=time+900
+        state.onHover?.(i)
+      }
+      if(event.type==='mouseout') ready=Infinity
+    }})
+    const video=element('',{duration:9,closest:()=>box,play:async()=>{state.played=i}})
+    const mounted=()=>!cover(i) && (!lazy(i,top) || (top===i*100 && time>=ready))
+    const body=element(status[i] || '重新编辑',{querySelector:s=>s.includes('video:')?mounted()?video:null:box})
     const record=element('',{
-      parentElement:view,scrollIntoView(){top=i*100},
+      parentElement:view,scrollIntoView(){top=i*100;ready=Infinity},
       getBoundingClientRect:()=>({top:i*100-top}),
       getAttribute:k=>k==='data-generated-record-key'?'id-'+i:'',
-      querySelector:s=>s.includes('body')?body:element('提示 '+i),
-      querySelectorAll:()=>[video]
+      querySelector:s=>s.includes('video-card-')?box:s.includes('body')?body:element(state.prompt || '提示 '+i),
+      querySelectorAll:s=>s.includes('video:')?mounted()?[video]:[]:cover(i)==='image'?[]:[box]
     })
     return record
   })
@@ -118,6 +132,74 @@ function fixture(){
     return result
   }}
 }
+
+test('22 条中仅 2 条常驻播放器，逐卡悬停后延时挂载，预览和下载时可再次唤醒',async()=>{
+  const {state,view,request,disconnect}=fixture({length:22,status:[],lazy:i=>i<20})
+  const scan=await request('scan')
+  assert.equal(scan.error,undefined)
+  assert.equal(scan.value.length,22)
+  assert.equal(scan.value.filter(r=>r.state==='success').length,22)
+  assert.equal(new Set(scan.value.map(r=>r.sourceKey)).size,22)
+  assert.equal(scan.value[9].prompt,'提示 9')
+  assert.equal(scan.value[9].seconds,9)
+  assert.equal(view.scrollTop,100)
+  assert.equal(state.downloads,0)
+  assert.equal(state.played,undefined)
+  assert.deepEqual([...state.hovers].sort((a,b)=>a-b),Array.from({length:20},(_,i)=>i))
+  const {sourceKey}=scan.value[9]
+  assert.equal((await request('preview',{sourceKey})).error,undefined)
+  assert.equal(state.played,9)
+  assert.equal((await request('download',{sourceKey})).error,undefined)
+  assert.equal(state.downloads,1)
+  disconnect()
+})
+
+test('悬停时切换对话会立刻停止复查，不再调整新对话的位置',async()=>{
+  const {state,location,request,disconnect}=fixture({lazy:()=>true})
+  state.onHover=()=>{location.href+='2'}
+  assert.equal((await request('scan')).stop,true)
+  assert.equal(state.hovers.length,1)
+  assert.equal(state.downloads,0)
+  disconnect()
+})
+
+test('起始位置已读到的播放器离屏后被卸载，往返扫描保留该成片和时长',async()=>{
+  const {state,request,disconnect}=fixture({status:[],lazy:(i,top)=>i===1 && top!==100})
+  const scan=await request('scan')
+  assert.equal(scan.error,undefined)
+  assert.equal(scan.value[1].state,'success')
+  assert.equal(scan.value[1].seconds,9)
+  assert.deepEqual(state.hovers,[])
+  disconnect()
+})
+
+test('无播放器时只允许单个视频卡片的唯一官方下载，定位不点击，下载时重新核对按钮',async()=>{
+  const {state,request,disconnect}=fixture({length:7,status:['','','','','生成失败','生成中','已取消生成'],
+    cover:i=>['ready','missing','ambiguous','image'][i] || 'ready'})
+  const scan=await request('scan')
+  assert.equal(scan.error,undefined)
+  assert.deepEqual(Array.from(scan.value,r=>r.state),['success','unknown','unknown','unknown','failed','pending','cancelled'])
+  const {sourceKey}=scan.value[0]
+  assert.equal((await request('preview',{sourceKey})).value,false)
+  assert.equal(state.downloads,0)
+  state.hideControl=true
+  assert.match((await request('download',{sourceKey})).error,/未加载/)
+  assert.equal(state.downloads,0)
+  state.hideControl=false
+  assert.equal((await request('download',{sourceKey})).error,undefined)
+  assert.equal(state.downloads,1)
+  disconnect()
+})
+
+test('预览和下载不能把同一位置换了提示词的记录当成原片',async()=>{
+  const {state,request,disconnect}=fixture()
+  const {sourceKey}=(await request('scan')).value[0]
+  state.prompt='已被修改'
+  assert.match((await request('preview',{sourceKey})).error,/变化/)
+  assert.match((await request('download',{sourceKey})).error,/变化/)
+  assert.equal(state.downloads,0)
+  disconnect()
+})
 
 test('虚拟列表跨屏扫描、定位、导出、分块与释放，不改动其他下载',async()=>{
   const {state,request,view,disconnect}=fixture()

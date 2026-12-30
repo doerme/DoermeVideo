@@ -1,14 +1,16 @@
 // Isolated world. One long-lived port binds the whole review to one document.
 (()=>{
-  const players='[data-generated-record-body] [class*="video-card-"] video:not([class*="loading-animation"])'
+  const videoBox='[data-generated-record-body] [class*="video-card-"]'
+  const players=videoBox+' video:not([class*="loading-animation"])'
   const sha=async text=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',
     new TextEncoder().encode(text))),v=>v.toString(16).padStart(2,'0')).join('')
-  const hover=el=>{
+  const hover=(el,enter=true)=>{
     const rect=el.getBoundingClientRect()
     const init={bubbles:true,view:window,clientX:rect.left+rect.width/2,clientY:rect.top+rect.height/2}
-    for(const name of ['pointerover','pointerenter','mouseover','mouseenter','mousemove']){
+    const events=enter?['pointerover','pointerenter','mouseover','mouseenter','mousemove']:['pointerout','pointerleave','mouseout','mouseleave']
+    for(const name of events){
       const Ctor=name.startsWith('pointer')?PointerEvent:MouseEvent
-      el.dispatchEvent(new Ctor(name,{...init,bubbles:!name.endsWith('enter')}))
+      el.dispatchEvent(new Ctor(name,{...init,bubbles:!/(enter|leave)$/.test(name)}))
     }
   }
   const stop=message=>{throw Object.assign(Error(message),{stop:true})}
@@ -82,7 +84,76 @@
   }
   const cards=()=>find(recordSelector).filter(card=>card.getAttribute('data-generated-record-key'))
   const lookup=key=>cards().find(card=>card.getAttribute('data-generated-record-key')===key)
-  const visiblePlayers=card=>find(players,card).filter(v=>!v.error)
+  function readCard(card,view){
+    const row=recordOf(card)
+    const videos=row.state==='success'?find(players,card).filter(v=>!v.error):[]
+    if(row.state==='success' && !videos.length) row.state='unknown'
+    row.top=view.scrollTop+card.getBoundingClientRect().top-view.getBoundingClientRect().top
+    row.prompt=card.querySelector('[class*="prompt-value-container-"]')?.innerText || row.text
+    row.seconds=videos.map(v=>Number.isFinite(v.duration)?Math.round(v.duration):0)
+    row.count=videos.length
+    return {row,card,videos}
+  }
+  // A cover can expose the official export before Jimeng creates a player.
+  // Never use a generic download elsewhere in the record (e.g. a reference).
+  function singleExport(card){
+    const boxes=find(videoBox,card)
+    const roots=boxes.filter(box=>!boxes.some(other=>other!==box && other.contains(box)))
+    if(roots.length!==1) return
+    const media=card.querySelectorAll(players)
+    if(media.length>1 || media[0]?.error) return
+    const box=roots[0]
+    const controls=find('button,[role="button"]',box).filter(el=>
+      shown(el) && enable(el) && (el.getAttribute('aria-label') || el.title || el.innerText)?.trim()==='下载')
+    if(controls.length===1) return {box,control:controls[0]}
+  }
+  // Jimeng can unmount a player when the card leaves the viewport. Reacquire
+  // by key on each poll, including when previewing a previously scanned item.
+  async function focusCard(ctx,expected,review){
+    const {view}=ctx
+    ctx.assert()
+    if(!view.isConnected) stop('对话列表已改变，请重新扫描。')
+    if(!lookup(expected.key)) view.scrollTop=Math.max(0,expected.top-view.clientHeight*0.2)
+    const start=Date.now()
+    let centered=false,hovered,target
+    try{
+      do{
+        ctx.assert()
+        if(!view.isConnected) stop('对话列表已改变，请重新扫描。')
+        const card=lookup(expected.key)
+        if(card && !centered){
+          card.scrollIntoView({block:'center',behavior:'instant'})
+          centered=true
+        }else if(card){
+          const current=readCard(card,view)
+          const {row}=current
+          if(expected.text && row.text && row.text!==expected.text) throw Error('原卡片或提示词已变化，请重新扫描。')
+          if(!['unknown','success'].includes(row.state)) return current
+          if(row.state==='success' && (!expected.text || row.text) && (review || row.count===expected.count)) return current
+          const box=find(videoBox,card)[0] || card.querySelector('[data-generated-record-body]')
+          if(box && visible(box) && (box!==hovered || !target?.isConnected)){
+            hovered=box
+            const r=box.getBoundingClientRect()
+            const hit=document.elementFromPoint?.(r.left+r.width/2,r.top+r.height/2)
+            target=hit && box.contains(hit)?hit:box
+            hover(target)
+          }
+          if(row.state==='unknown' && (!expected.text || row.text) && (review || expected.count===1)
+            && Date.now()-start>=1200){
+            const official=singleExport(card)
+            if(official){
+              Object.assign(row,{state:'success',count:1,seconds:[0]})
+              return {...current,...official}
+            }
+          }
+        }
+        await sleep(150)
+      }while(Date.now()-start<4000)
+      ctx.assert()
+    }finally{
+      if(review && hovered?.isConnected && location.href===ctx.url) hover(target.isConnected?target:hovered,false)
+    }
+  }
   async function scan(ctx){
     const first=await wait(()=>cards()[0],'当前对话没有可识别的生成记录。',4000)
     const view=ctx.view=viewport(first)
@@ -91,15 +162,18 @@
     const collect=()=>{
       const page=cards()
       for(const card of page){
-        const row=recordOf(card)
-        const videos=visiblePlayers(card)
-        const rect=card.getBoundingClientRect()
-        const top=view.scrollTop+rect.top-view.getBoundingClientRect().top
-        const prompt=card.querySelector('[class*="prompt-value-container-"]')?.innerText || row.text
+        const {row}=readCard(card,view)
         const old=map.get(row.key)
-        if(old?.state==='success' && row.state==='unknown') continue
-        const seconds=videos.map(v=>Number.isFinite(v.duration)?Math.round(v.duration):0)
-        map.set(row.key,{...row,prompt,top,seconds,count:videos.length})
+        if(old?.state==='success' && old.text===row.text){
+          // History can be prepended between passes. Keep the player evidence
+          // but update the position. Explicit failure/pending states take priority.
+          if(row.state==='unknown' || (row.state==='success' && row.count<old.count)){
+            old.top=row.top
+            continue
+          }
+          if(row.count===old.count) row.seconds=row.seconds.map((s,i)=>s || old.seconds[i])
+        }
+        map.set(row.key,row)
       }
       ctx.progress('正在扫描当前对话，已发现 '+map.size+' 条生成记录…')
       return page.map(c=>c.getAttribute('data-generated-record-key')).join(',')
@@ -107,6 +181,7 @@
     // Move to the oldest page first. The virtualizer may prepend earlier records
     // and move scrollTop while it fetches history.
     try{
+      collect()
       for(const direction of [-1,1]){
         let stable=0,previous='',stuck=0
         for(let step=0;step<1500;step++){
@@ -126,19 +201,21 @@
           if(step===1499 || stuck>8) stop('无法确认已扫描完整对话，请检查页面后重试。')
           if(edge) await sleep(200)
         }
-        if(direction<0){
-          map.clear()
-          collect()
-        }
       }
+      const unresolved=[...map.values()].filter(r=>r.state==='unknown').sort((a,b)=>b.top-a.top)
+      for(const [i,row] of unresolved.entries()){
+        ctx.progress('正在复查未加载的视频 '+(i+1)+' / '+unresolved.length+'…')
+        const current=await focusCard(ctx,row,true)
+        if(current) map.set(row.key,current.row)
+      }
+      ctx.assert()
       const result=[]
       for(const row of [...map.values()].sort((a,b)=>a.top-b.top)){
         const {key,state,prompt,count,seconds}=row
         for(let index=0;index<Math.max(1,count);index++){
           const sourceKey=await sha(JSON.stringify(['jimeng',ctx.account,key,index]))
           const item={sourceKey,state,prompt,seconds:seconds[index]||0,index}
-          if(state==='success' && count) ctx.items.set(sourceKey,{...row,index})
-          else if(state==='success') item.state='unknown'
+          if(state==='success') ctx.items.set(sourceKey,{...row,index})
           result.push(item)
         }
       }
@@ -149,29 +226,24 @@
     ctx.assert()
     const row=ctx.items.get(sourceKey)
     if(!row || !ctx.view.isConnected) stop('成片列表已失效，请重新扫描。')
-    let card=lookup(row.key)
-    if(!card){
-      ctx.view.scrollTop=Math.max(0,row.top-ctx.view.clientHeight*0.2)
-      card=await wait(()=>lookup(row.key),'找不到原视频卡片，请重新扫描。',4000)
-    }
-    card.scrollIntoView({block:'center',behavior:'instant'})
-    await sleep(350)
-    ctx.assert()
-    card=lookup(row.key)
-    const videos=card && visiblePlayers(card)
-    const now=card && recordOf(card)
-    if(!now || now.state!=='success' || now.text!==row.text || videos.length!==row.count)
+    const current=await focusCard(ctx,row,false)
+    if(!current) throw Error('原视频播放器未加载，请检查卡片后重新扫描。')
+    const {row:now,card,videos}=current
+    if(now.state!=='success' || now.text!==row.text || now.count!==row.count)
       throw Error('原卡片或提示词已变化，请重新扫描。')
-    return {row,card,video:videos[row.index]}
+    return {row,card,video:videos[row.index],box:current.box,control:current.control}
   }
   async function download(ctx,sourceKey){
     ctx.file=null
     await verify(ctx)
-    const {row,card,video}=await locate(ctx,sourceKey)
-    const box=video.closest('[class*="video-card-"]')
-    hover(box)
-    hover(video)
-    const control=await wait(()=>button('下载',box) || (row.count===1 && button('下载',card)),
+    const located=await locate(ctx,sourceKey)
+    const {row,card,video}=located
+    const box=located.box || video.closest('[class*="video-card-"]')
+    if(video){
+      hover(box)
+      hover(video)
+    }
+    const control=located.control || await wait(()=>button('下载',box) || (row.count===1 && button('下载',card)),
       '未找到该成片的官方下载按钮。',4000)
     const nonce=crypto.randomUUID()
     const {port1,port2}=new MessageChannel()
@@ -187,8 +259,11 @@
           try{
             ctx.assert()
             if(data.ready && !clicked){
-              if(!control.isConnected || !box.contains(video) || lookup(row.key)!==card ||
-                recordOf(card).text!==row.text || watermarkDialog()) return fail('页面已变化，已取消下载。')
+              const now=recordOf(card)
+              const sameVideo=video?box.contains(video) && now.state==='success':
+                ['unknown','success'].includes(now.state) && singleExport(card)?.control===control
+              if(!control.isConnected || !sameVideo || lookup(row.key)!==card ||
+                now.text!==row.text || watermarkDialog()) return fail('页面已变化，已取消下载。')
               clicked=true
               control.click()
               return
@@ -223,6 +298,7 @@
     }
     if(m.action==='preview'){
       const {video}=await locate(ctx,m.sourceKey)
+      if(!video) return false
       video.muted=true
       await video.play().catch(()=>{throw Error('已定位成片，请在即梦页面点击播放。')})
       return true
